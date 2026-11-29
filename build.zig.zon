@@ -12,12 +12,12 @@
             .path = "lib/libssh2",
         },
         .yaml = .{
-            .url = "https://codeberg.org/carlmontanari/zig-yaml/archive/fadf9de416.tar.gz",
-            .hash = "zig_yaml-0.3.0-C1161t7dAgBbT4lTTKVyJd5z6FB9OZHjxeKyZrw8FfPD",
+            .url = "https://codeberg.org/carlmontanari/zig-yaml/archive/d29594e71c.tar.gz",
+            .hash = "zig_yaml-0.3.0-C1161lneAgCeONRcS2qPtfyHNqYRiJwFkqtWHhghDN9T",
         },
         .xml = .{
-            .url = "https://github.com/ianprime0509/zig-xml/archive/refs/tags/0.2.1.tar.gz",
-            .hash = "xml-0.2.0-ZTbP35N4AgCLKY1YU0TFz0pRvLiGWnEWAoO6Ugjk-RRE",
+            .url = "https://github.com/carlmontanari/zig-xml/archive/680dd9b.tar.gz",
+            .hash = "xml-0.2.2-ZTbP34J4AgD0lftPUz0craKILh1ua4feI7CPzsnWtghD",
         },
     },
     .paths = .{
