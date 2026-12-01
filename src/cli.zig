@@ -318,6 +318,9 @@ pub const Driver = struct {
         );
         errdefer res.deinit();
 
+        self.session.startup_reply = self.definition.startup_reply;
+        defer self.session.startup_reply = null;
+
         try res.record(
             .{
                 .rets = try self.session.open(

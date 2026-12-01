@@ -13,6 +13,12 @@ const re = @import("re.zig");
 const transport = @import("transport.zig");
 const transport_test = @import("transport-test.zig");
 
+/// An optional, exact CLI question and its one-shot reply during session startup.
+pub const StartupReply = struct {
+    prompt: []const u8,
+    reply: []const u8,
+};
+
 const default_return_char: []const u8 = "\n";
 
 // default initial reserve for the per-session scratch buffers (~8x the default read size);
@@ -238,6 +244,8 @@ pub const Session = struct {
     compiled_prompt_pattern: ?*re.pcre2CompiledPattern = null,
     prompt_excludes: ?[]const []const u8 = null,
 
+    startup_reply: ?StartupReply = null,
+
     last_consumed_prompt: std.ArrayList(u8) = .empty,
 
     last_error: errors.LastError = .{},
@@ -449,22 +457,17 @@ pub const Session = struct {
             );
         };
 
-        if (!self.auth_options.force_in_session_auth) {
-            if (!self.transport.isInSessionAuth()) {
-                // not forcing in session auth, and the transport is not requiring it, done
-                return [2][]const u8{ "", "" };
-            }
-
-            if (self.auth_options.bypass_in_session_auth) {
-                // not forcing, and user wants to bypass, done
-                return [2][]const u8{ "", "" };
-            }
+        const in_session_auth = self.auth_options.force_in_session_auth or
+            (self.transport.isInSessionAuth() and !self.auth_options.bypass_in_session_auth);
+        if (!in_session_auth and self.startup_reply == null) {
+            return [2][]const u8{ "", "" };
         }
 
         return self.authenticate(
             allocator,
             start_time,
             cancel,
+            in_session_auth,
         );
     }
 
@@ -633,6 +636,7 @@ pub const Session = struct {
         allocator: std.mem.Allocator,
         start_timestamp: std.Io.Timestamp,
         cancel: ?*bool,
+        in_session_auth: bool,
     ) ![2][]const u8 {
         self.log.info("session.Session authenticate requested", .{});
 
@@ -643,6 +647,7 @@ pub const Session = struct {
 
         var cur_check_start_idx: usize = 0;
 
+        var startup_reply_sent = false;
         var auth_username_prompt_seen_count: u8 = 0;
         var auth_password_prompt_seen_count: u8 = 0;
         var auth_passphrase_prompt_seen_count: u8 = 0;
@@ -780,6 +785,37 @@ pub const Session = struct {
                     "session.Session authenticate: open failed, error: '{s}'",
                     .{msg},
                 );
+            }
+
+            if (self.startup_reply) |startup_reply| {
+                const trimmed = std.mem.trimEnd(
+                    u8,
+                    bufs.processed.items[cur_check_start_idx..],
+                    " \t\r\n",
+                );
+                const line_start = if (std.mem.lastIndexOfScalar(u8, trimmed, '\n')) |index|
+                    index + 1
+                else
+                    0;
+
+                if (std.mem.eql(u8, trimmed[line_start..], startup_reply.prompt)) {
+                    if (startup_reply_sent) {
+                        self.last_error.set("session.Session authenticate: startup prompt repeated");
+                        return errors.ScrapliError.Session;
+                    }
+
+                    try self.writeAndReturn(startup_reply.reply, false);
+                    startup_reply_sent = true;
+                    cur_check_start_idx = bufs.processed.items.len;
+                    continue;
+                }
+            }
+
+            if (!in_session_auth) {
+                if (try re.pcre2Find(self.compiled_prompt_pattern.?, searchable_buf) != null) {
+                    return bufs.dupeOwnedSlices(allocator);
+                }
+                continue;
             }
 
             const state = try auth.processSearchableAuthBuf(
@@ -1835,6 +1871,53 @@ test "session readTimeout" {
 
         if (case.expected_processed) |expected| {
             try std.testing.expectEqualStrings(expected, bufs.processed.items);
+        }
+    }
+}
+
+test "session startup reply before the CLI prompt" {
+    const question = "Do you want to see the software license? [Y/n]:";
+    const cases = [_]struct {
+        input: []const u8,
+        repeat: bool = false,
+        in_session_auth: bool = true,
+    }{
+        .{ .input = "router>" },
+        .{ .input = question ++ " \r\nrouter>" },
+        .{ .input = question ++ " \r\nrouter>", .in_session_auth = false },
+        .{ .input = question ++ " \r\n" ++ question, .repeat = true },
+    };
+
+    for (cases) |case| {
+        var s = try Session.init(
+            std.testing.allocator,
+            std.testing.io,
+            .{ .allocator = std.testing.allocator },
+            "router>",
+            null,
+            .{
+                .read_size = 1,
+                .operation_timeout_ns = 2_000_000_000,
+            },
+            .{ .bypass_in_session_auth = !case.in_session_auth },
+            .{
+                .test_ = .{
+                    .content = case.input,
+                    .pause_at = &.{.{ .pos = question.len, .ns = 50_000_000 }},
+                },
+            },
+        );
+        defer s.deinit();
+        s.startup_reply = .{ .prompt = question, .reply = "n" };
+
+        const opened = s.open(std.testing.allocator, "dummy", 22, null);
+        if (case.repeat) {
+            try std.testing.expectError(errors.ScrapliError.Session, opened);
+        } else {
+            const output = try opened;
+            defer std.testing.allocator.free(output[0]);
+            defer std.testing.allocator.free(output[1]);
+            try std.testing.expect(std.mem.endsWith(u8, output[1], "router>"));
         }
     }
 }

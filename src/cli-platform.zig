@@ -303,6 +303,8 @@ fn freeStringSlice(
 /// connection to some device, it holds callbacks and information about available "modes" etc..
 pub const Definition = struct {
     prompt_pattern: []const u8,
+    /// Reply once to an exact question before the first normal CLI prompt.
+    startup_reply: ?@import("session.zig").StartupReply = null,
     prompt_excludes: ?[]const []const u8 = null,
     default_mode: []const u8,
     modes: std.StringHashMapUnmanaged(*mode.Mode) = .empty,
@@ -329,6 +331,7 @@ pub const Definition = struct {
         // reset owned fields so a failure only ever frees memory this init duped;
         // adopted fields (modes, bound callbacks) are attached at the *end*
         d.prompt_pattern = "";
+        d.startup_reply = null;
         d.prompt_excludes = null;
         d.modes = .empty;
         d.failure_indicators = null;
@@ -344,6 +347,15 @@ pub const Definition = struct {
         errdefer d.deinit(allocator);
 
         d.prompt_pattern = try allocator.dupe(u8, options.prompt_pattern);
+
+        if (options.startup_reply) |startup_reply| {
+            const prompt = try allocator.dupe(u8, startup_reply.prompt);
+            errdefer allocator.free(prompt);
+            d.startup_reply = .{
+                .prompt = prompt,
+                .reply = try allocator.dupe(u8, startup_reply.reply),
+            };
+        }
 
         if (options.prompt_excludes) |prompt_excludes| {
             d.prompt_excludes = try dupeStringSlice(allocator, prompt_excludes);
@@ -375,6 +387,10 @@ pub const Definition = struct {
     /// Deinitialize the cli defintion object.
     pub fn deinit(self: *Definition, allocator: std.mem.Allocator) void {
         allocator.free(self.prompt_pattern);
+        if (self.startup_reply) |startup_reply| {
+            allocator.free(startup_reply.prompt);
+            allocator.free(startup_reply.reply);
+        }
 
         if (self.prompt_excludes) |prompt_excludes| {
             freeStringSlice(allocator, prompt_excludes);
@@ -426,6 +442,7 @@ pub const YamlSource = union(enum) {
 /// "normal" zig Definition object from the yaml source.
 pub const YamlDefinition = struct {
     prompt_pattern: []const u8,
+    startup_reply: ?@import("session.zig").StartupReply = null,
     prompt_excludes: ?[][]const u8,
     default_mode: []const u8,
     modes: []mode.Options,
@@ -514,6 +531,7 @@ pub const YamlDefinition = struct {
             allocator,
             .{
                 .prompt_pattern = parsed_definition.prompt_pattern,
+                .startup_reply = parsed_definition.startup_reply,
                 .prompt_excludes = parsed_definition.prompt_excludes,
                 .default_mode = parsed_definition.default_mode,
                 .modes = modes,
