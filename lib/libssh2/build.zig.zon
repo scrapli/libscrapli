@@ -12,6 +12,10 @@
             .url = "https://github.com/libssh2/libssh2/archive/refs/tags/libssh2-1.11.1.tar.gz",
             .hash = "N-V-__8AAATRLQBu_rNy4X2UK6RtcdYK_yAzkV6OcCqgo5aK",
         },
+        .translate_c = .{
+            .url = "git+https://codeberg.org/ziglang/translate-c#df05238d1c11de0f5abab4111ddca558ccf5ccd1",
+            .hash = "translate_c-3.0.0-dev.5-Q_BUWrNrBwAUdJRx9GiviM-EpTLd5J3WfRCBdKTnevvD",
+        },
     },
     .paths = .{
         "build.zig",

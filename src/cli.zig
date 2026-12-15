@@ -494,8 +494,8 @@ pub const Driver = struct {
             return res;
         }
 
-        var visited = std.StringHashMap(bool).init(self.allocator);
-        defer visited.deinit();
+        var visited: std.StringHashMap(bool) = .empty;
+        defer visited.deinit(self.allocator);
 
         var steps = try mode.getPathToMode(
             self.allocator,

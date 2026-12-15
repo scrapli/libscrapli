@@ -1,5 +1,7 @@
 const std = @import("std");
 
+const Translator = @import("translate_c").Translator;
+
 const version = std.SemanticVersion{
     // set on release in ci
     .major = 0,
@@ -71,16 +73,20 @@ fn buildScrapli(
         },
     );
 
-    const translate_c = b.addTranslateC(
+    const translate_c = b.dependency("translate_c", .{});
+
+    const trans: Translator = .init(
+        b,
+        translate_c,
         .{
-            .root_source_file = b.path("src/c.h"),
+            .c_source_file = b.path("src/c.h"),
             .target = target,
             .optimize = optimize,
         },
     );
 
-    translate_c.defineCMacro("_XOPEN_SOURCE", "500");
-    translate_c.defineCMacro("PCRE2_CODE_UNIT_WIDTH", "8");
+    trans.defineCMacro("_XOPEN_SOURCE", "500");
+    trans.defineCMacro("PCRE2_CODE_UNIT_WIDTH", "8");
 
     const root_source_file = if (is_ffi) "src/ffi-root.zig" else "src/root.zig";
 
@@ -92,7 +98,7 @@ fn buildScrapli(
             .imports = &.{
                 .{
                     .name = "c",
-                    .module = translate_c.createModule(),
+                    .module = trans.mod,
                 },
                 .{
                     .name = "yaml",
@@ -284,7 +290,7 @@ fn buildTests(
                 "--include-pattern=src/",
                 // exclude "vendored" deps
                 "--exclude-pattern=lib/",
-                b.pathJoin(&.{ b.fmt("{f}", .{b.root}), "cover" }),
+                b.pathJoin(&.{ b.fmt("{f}", .{b.package.root}), "cover" }),
             },
         );
 

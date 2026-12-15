@@ -56,7 +56,7 @@ pub const Mode = struct {
 
         m.* = Mode{
             .allocator = allocator,
-            .accessible_modes = std.StringHashMap([]Operation).init(allocator),
+            .accessible_modes = .empty,
         };
         errdefer m.deinit();
 
@@ -116,7 +116,7 @@ pub const Mode = struct {
                 const owned_name = try allocator.dupe(u8, am.name);
                 errdefer allocator.free(owned_name);
 
-                try m.accessible_modes.put(owned_name, instructions);
+                try m.accessible_modes.put(allocator, owned_name, instructions);
             }
         }
 
@@ -238,7 +238,7 @@ pub const Mode = struct {
             self.allocator.free(m.key_ptr.*);
         }
 
-        self.accessible_modes.deinit();
+        self.accessible_modes.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 };
@@ -441,7 +441,7 @@ pub fn getPathToMode(
         return steps;
     }
 
-    _ = try visited.put(current_mode_name, true);
+    _ = try visited.put(allocator, current_mode_name, true);
 
     const current_mode = modes.get(current_mode_name);
     if (current_mode == null) {
@@ -690,8 +690,8 @@ test "getPathToMode" {
             );
         }
 
-        var visited = std.StringHashMap(bool).init(std.testing.allocator);
-        defer visited.deinit();
+        var visited: std.StringHashMap(bool) = .empty;
+        defer visited.deinit(std.testing.allocator);
 
         var actual = try getPathToMode(
             std.testing.allocator,

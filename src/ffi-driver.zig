@@ -92,10 +92,7 @@ pub const FfiDriver = struct {
                 .cli = real_driver,
             },
             .operation_queue = queue.LinearFifo(ffi_operations.OperationOptions).init(allocator),
-            .operation_results = std.AutoHashMap(
-                u32,
-                ffi_operations.OperationResult,
-            ).init(allocator),
+            .operation_results = .empty,
             .poll_fds = poll_fds,
         };
 
@@ -137,10 +134,7 @@ pub const FfiDriver = struct {
                 .netconf = real_driver,
             },
             .operation_queue = queue.LinearFifo(ffi_operations.OperationOptions).init(allocator),
-            .operation_results = std.AutoHashMap(
-                u32,
-                ffi_operations.OperationResult,
-            ).init(allocator),
+            .operation_results = .empty,
             .poll_fds = poll_fds,
         };
 
@@ -172,7 +166,7 @@ pub const FfiDriver = struct {
         }
 
         self.operation_queue.deinit();
-        self.operation_results.deinit();
+        self.operation_results.deinit(self.allocator);
 
         switch (self.real_driver) {
             .cli => |d| {
@@ -371,6 +365,7 @@ pub const FfiDriver = struct {
                     },
                     else => {
                         self.operation_results.put(
+                            self.allocator,
                             op.id,
                             ffi_operations.OperationResult{
                                 .done = true,
@@ -390,6 +385,7 @@ pub const FfiDriver = struct {
                 }
             } else {
                 self.operation_results.put(
+                    self.allocator,
                     op.id,
                     ffi_operations.OperationResult{
                         .done = true,
@@ -514,6 +510,7 @@ pub const FfiDriver = struct {
                     },
                     else => {
                         self.operation_results.put(
+                            self.allocator,
                             op.id,
                             ffi_operations.OperationResult{
                                 .done = true,
@@ -533,6 +530,7 @@ pub const FfiDriver = struct {
                 }
             } else {
                 self.operation_results.put(
+                    self.allocator,
                     op.id,
                     ffi_operations.OperationResult{
                         .done = true,
@@ -582,6 +580,7 @@ pub const FfiDriver = struct {
         };
 
         try self.operation_results.put(
+            self.allocator,
             operation_id,
             ffi_operations.OperationResult{
                 .done = false,
