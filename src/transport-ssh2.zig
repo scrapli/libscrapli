@@ -551,6 +551,12 @@ pub const ProxyJumpOptions = struct {
 pub const Options = struct {
     known_hosts_path: ?[]const u8 = null,
     libssh2_trace: bool = false,
+    /// Seconds between ssh keepalives (keepalive@libssh2.org global requests) on the session to the
+    /// host we connect to -- with proxy jump that is the jump host, so the hop any middlebox (nat,
+    /// firewall, proxy with an idle timeout) sees. 0 (default) disables keepalives. Keepalives are
+    /// sent from the read loop while the connection is otherwise silent, so a long running quiet
+    /// command or an idle session between operations does not get the connection dropped.
+    keepalive_interval_s: u32 = 0,
     netconf: bool = false,
     proxy_jump_options: ?ProxyJumpOptions = null,
 
@@ -730,6 +736,15 @@ pub const Transport = struct {
         );
 
         self.log.info("ssh2.Transport open: authentication complete", .{});
+
+        if (self.options.keepalive_interval_s > 0) {
+            // want_reply so the server answers, keeping traffic flowing in both directions
+            ssh2.libssh2_keepalive_config(
+                self.initial_session.?,
+                1,
+                self.options.keepalive_interval_s,
+            );
+        }
 
         var channel: ?*ssh2.LIBSSH2_CHANNEL = null;
 
@@ -2349,6 +2364,39 @@ pub const Transport = struct {
         }
     }
 
+    /// Sends an ssh keepalive on the initial session if one is due; returns how long a read may
+    /// wait for data before the next keepalive is due, or null (wait forever) if keepalives are
+    /// disabled.
+    fn sendKeepalive(self: *Transport) !?u32 {
+        if (self.options.keepalive_interval_s == 0) {
+            return null;
+        }
+
+        var seconds_to_next: c_int = 0;
+
+        try self.session_lock.lock(self.io);
+        const rc = ssh2.libssh2_keepalive_send(self.initial_session.?, &seconds_to_next);
+        self.session_lock.unlock(self.io);
+
+        if (rc < 0) {
+            self.last_error.set("ssh2.Transport sendKeepalive: keepalive send failed");
+
+            return errors.wrapCriticalError(
+                errors.ScrapliError.Transport,
+                @src(),
+                self.log,
+                "ssh2.Transport sendKeepalive: keepalive send failed, return code: {d}",
+                .{rc},
+            );
+        }
+
+        // libssh2 reports whole seconds, so 0 means "due now" -- wait at least a second so we
+        // dont spin until the clock ticks over
+        const wait_s: u32 = @intCast(@max(seconds_to_next, 1));
+
+        return wait_s * std.time.ms_per_s;
+    }
+
     fn readStandard(self: *Transport, buf: []u8) !usize {
         self.log.debug("ssh2.Transport readStandard requested", .{});
 
@@ -2373,7 +2421,7 @@ pub const Transport = struct {
         self.session_lock.unlock(self.io);
 
         if (n == ssh2.LIBSSH2_ERROR_EAGAIN) {
-            try self.waiter.wait(self.socket.?);
+            try self.waiter.waitTimeout(self.socket.?, try self.sendKeepalive());
 
             return 0;
         } else if (n < 0) {
@@ -2439,7 +2487,7 @@ pub const Transport = struct {
                                 continue;
                             }
 
-                            try self.waiter.wait(self.socket.?);
+                            try self.waiter.waitTimeout(self.socket.?, try self.sendKeepalive());
 
                             return 0;
                         },

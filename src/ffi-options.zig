@@ -120,6 +120,7 @@ pub const FFIOptions = extern struct {
             known_hosts_path: [*c]const u8 = undefined,
             known_hosts_path_len: usize = 0,
             libssh2trace: ?*bool = null,
+            keepalive_interval_s: ?*u32 = null,
             proxy_jump_host: [*c]const u8 = undefined,
             proxy_jump_host_len: usize = 0,
             proxy_jump_port: ?*u16 = null,
@@ -323,6 +324,10 @@ pub const FFIOptions = extern struct {
                     o.ssh2.libssh2_trace = v.*;
                 }
 
+                if (self.transport.ssh2.keepalive_interval_s) |v| {
+                    o.ssh2.keepalive_interval_s = v.*;
+                }
+
                 if (self.transport.ssh2.proxy_jump_host_len > 0) {
                     o.ssh2.proxy_jump_options = .{
                         .host = self.transport.ssh2.proxy_jump_host[0..self.transport.ssh2.proxy_jump_host_len],
@@ -498,6 +503,10 @@ export fn ls_fetch_options(
 }
 
 fn optU16(val: ?*const u16) ?u16 {
+    return if (val) |v| v.* else null;
+}
+
+fn optU32(val: ?*const u32) ?u32 {
     return if (val) |v| v.* else null;
 }
 
@@ -684,6 +693,7 @@ fn ffiOptionsTransportBinToJSON(allocator: std.mem.Allocator, o: *const FFIOptio
 const ffi_options_transport_ssh2_args_json_ish_placeholder =
     \\    "known_hosts_path": "{s}",
     \\    "libssh2trace": {any},
+    \\    "keepalive_interval_s": {any},
     \\    "proxy_jump_host": "{s}",
     \\    "proxy_jump_port": {any},
     \\    "proxy_jump_username": "{s}",
@@ -699,6 +709,7 @@ fn ffiOptionsTransportSSH2ToJSON(allocator: std.mem.Allocator, o: *const FFIOpti
         .{
             cStr(o.transport.ssh2.known_hosts_path, o.transport.ssh2.known_hosts_path_len),
             optBool(o.transport.ssh2.libssh2trace),
+            optU32(o.transport.ssh2.keepalive_interval_s),
             cStr(o.transport.ssh2.proxy_jump_host, o.transport.ssh2.proxy_jump_host_len),
             optU16(o.transport.ssh2.proxy_jump_port),
             cStr(o.transport.ssh2.proxy_jump_username, o.transport.ssh2.proxy_jump_username_len),

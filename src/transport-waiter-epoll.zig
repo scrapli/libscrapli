@@ -55,6 +55,13 @@ pub const EpollWaiter = struct {
 
     /// Waits until the given fd has something to read, or until the waiter is unblocked.
     pub fn wait(self: *EpollWaiter, fd: std.posix.fd_t) !void {
+        return self.waitTimeout(fd, null);
+    }
+
+    /// Waits until the given fd has something to read, the waiter is unblocked, or (when set)
+    /// timeout_ms elapsed -- the latter lets callers do periodic work (like ssh keepalives) while
+    /// nothing arrives.
+    pub fn waitTimeout(self: *EpollWaiter, fd: std.posix.fd_t, timeout_ms: ?u32) !void {
         if (self.fd == null) {
             var event = std.posix.system.epoll_event{
                 .events = std.os.linux.EPOLL.IN,
@@ -80,7 +87,8 @@ pub const EpollWaiter = struct {
                 std.mem.zeroes(std.posix.system.epoll_event),
             };
 
-            const rc = std.posix.system.epoll_wait(self.ep, &out, out.len, -1);
+            const timeout: i32 = if (timeout_ms) |ms| std.math.cast(i32, ms) orelse std.math.maxInt(i32) else -1;
+            const rc = std.posix.system.epoll_wait(self.ep, &out, out.len, timeout);
 
             switch (std.posix.errno(rc)) {
                 .SUCCESS => {},

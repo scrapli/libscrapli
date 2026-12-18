@@ -24,6 +24,11 @@ pub const Waiter: type = switch (builtin.target.os.tag) {
             return self.w.wait(fd);
         }
 
+        /// Waits for the fd to be readable, or at most timeout_ms when set.
+        pub fn waitTimeout(self: *Waiter, fd: std.posix.fd_t, timeout_ms: ?u32) !void {
+            return self.w.waitTimeout(fd, timeout_ms);
+        }
+
         /// Unblocks the waiter.
         pub fn unblock(self: *Waiter) !void {
             return self.w.unblock();
@@ -47,6 +52,11 @@ pub const Waiter: type = switch (builtin.target.os.tag) {
         /// Waits for the fd to be readable.
         pub fn wait(self: *Waiter, fd: std.posix.fd_t) !void {
             return self.w.wait(fd);
+        }
+
+        /// Waits for the fd to be readable, or at most timeout_ms when set.
+        pub fn waitTimeout(self: *Waiter, fd: std.posix.fd_t, timeout_ms: ?u32) !void {
+            return self.w.waitTimeout(fd, timeout_ms);
         }
 
         /// Unblocks the waiter.
