@@ -48,6 +48,8 @@ pub fn LinearFifo(T: type) type {
             }
             { // set unused area to undefined
                 const unused = mem.sliceAsBytes(self.buf[self.count..]);
+                // SAFETY: marks the unused (beyond count) slots as dead, nothing reads them
+                // until they are written again
                 @memset(unused, undefined);
             }
         }
@@ -98,13 +100,17 @@ pub fn LinearFifo(T: type) type {
                 const slice = self.readableSliceMut(0);
                 if (slice.len >= count) {
                     const unused = mem.sliceAsBytes(slice[0..count]);
+                    // SAFETY: marks the discarded slots as dead, nothing reads them until they
+                    // are written again
                     @memset(unused, undefined);
                 } else {
                     const unused = mem.sliceAsBytes(slice[0..]);
+                    // SAFETY: as above, for the part of the discarded range before the wrap
                     @memset(unused, undefined);
                     const unused2 = mem.sliceAsBytes(
                         self.readableSliceMut(slice.len)[0 .. count - slice.len],
                     );
+                    // SAFETY: as above, for the part of the discarded range after the wrap
                     @memset(unused2, undefined);
                 }
             }

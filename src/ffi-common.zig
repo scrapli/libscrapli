@@ -65,6 +65,8 @@ fn initThreaded() void {
 }
 
 fn setSignalHandlerOnStack(sig: std.posix.SIG) void {
+    // SAFETY: filled in by the first sigaction call (fetching the current handler) before
+    // it is read or modified
     var act: std.posix.Sigaction = undefined;
 
     std.posix.sigaction(sig, null, &act);
