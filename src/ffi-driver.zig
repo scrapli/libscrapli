@@ -145,8 +145,7 @@ pub const FfiDriver = struct {
     pub fn deinit(self: *FfiDriver) void {
         // signal to the operation thread to iterate, it should then catch the stored stop condition
         // do this while holding the lock so there is no chance it can be missed
-        // zlinter-disable-next-line no_swallow_error - standard lock should "never" fail
-        self.operation_lock.lock(self.io) catch {};
+        self.operation_lock.lockUncancelable(self.io);
         self.operation_stop.store(true, std.lang.AtomicOrder.release);
         self.operation_condition.signal(self.io);
         self.operation_lock.unlock(self.io);

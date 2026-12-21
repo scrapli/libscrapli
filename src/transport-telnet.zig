@@ -191,13 +191,13 @@ pub const Transport = struct {
 
             const n = std.posix.read(self.socket.?, &control_char_buf) catch |err| switch (err) {
                 error.WouldBlock => {
-                    // zlint-disable suppressed-errors -- best effort backoff
+                    // best effort backoff
                     self.io.sleep(
                         .{
                             .nanoseconds = default_eagain_delay_ns,
                         },
                         .awake,
-                    ) catch {};
+                    ) catch {}; // zlint-disable-line suppressed-errors
 
                     continue;
                 },
@@ -358,13 +358,13 @@ pub const Transport = struct {
                     // the socket is deliberately nonblocking, so eagain just means the kernel
                     // buffer is full (i.e. a payload bigger than the buffer) -- back off briefly
                     // and keep writing rather than failing a healthy session
-                    // zlint-disable suppressed-errors -- best effort backoff
+                    // best effort backoff
                     self.io.sleep(
                         .{
                             .nanoseconds = default_eagain_delay_ns,
                         },
                         .awake,
-                    ) catch {};
+                    ) catch {}; // zlint-disable-line suppressed-errors
                 },
                 else => |err| {
                     const last_error = "telnet.Transport write: writing to stream failed";

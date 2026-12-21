@@ -1,4 +1,3 @@
-// zlint-disable suppressed-errors
 const std = @import("std");
 
 const errors = @import("errors.zig");
@@ -165,14 +164,13 @@ export fn ls_session_read(
     };
 
     const n = s.read(buf.*) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during session read {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -201,14 +199,13 @@ export fn ls_session_write(
     };
 
     s.write(std.mem.span(buf), redacted) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during driver write {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -233,14 +230,13 @@ export fn ls_session_write_and_return(
     };
 
     s.writeAndReturn(std.mem.span(buf), redacted) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during driver write and return {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -259,14 +255,13 @@ export fn ls_session_write_return(
     };
 
     s.writeReturn() catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during driver write return {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };

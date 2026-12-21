@@ -475,13 +475,13 @@ pub const Transport = struct {
                     break;
                 }
 
-                // zlint-disable suppressed-errors -- best effort backoff
+                // best effort backoff
                 self.io.sleep(
                     .{
                         .nanoseconds = 10 * std.time.ns_per_ms,
                     },
                     .awake,
-                ) catch {};
+                ) catch {}; // zlint-disable-line suppressed-errors
             }
 
             if (!reaped) {
@@ -522,13 +522,13 @@ pub const Transport = struct {
             switch (std.posix.errno(rc)) {
                 .SUCCESS => written += @intCast(rc),
                 std.posix.E.AGAIN => {
-                    // zlint-disable suppressed-errors -- best effort backoff
+                    // best effort backoff
                     self.io.sleep(
                         .{
                             .nanoseconds = default_eagain_delay_ns,
                         },
                         .awake,
-                    ) catch {};
+                    ) catch {}; // zlint-disable-line suppressed-errors
                 },
                 else => |err| {
                     const last_error = "bin.Transport write: writing to fd failed";
@@ -751,8 +751,8 @@ fn openPtyChild(
             return error.PtyError;
         }
     } else {
-        // zlint-disable suppressed-errors -- handled in parent
-        setnoecho(slave_handle) catch {};
+        // handled in parent
+        setnoecho(slave_handle) catch {}; // zlint-disable-line suppressed-errors
     }
 
     // we'll know if things fail when we cant read anythinig from the child process

@@ -3077,7 +3077,7 @@ pub const Driver = struct {
                         .clock = .awake,
                     },
                 },
-            ) catch {
+            ) catch { // zlint-disable-line suppressed-errors
                 // nothing to do, this is just the poll timeout, the next loop
                 // iteration will process if we were cancelled or timedout or are
                 // just keepin on keepin on.
@@ -3487,7 +3487,7 @@ const WaitForMessageCanceller = struct {
     cancel: *bool,
 
     fn run(self: WaitForMessageCanceller) void {
-        std.Io.sleep(self.io, .fromNanoseconds(20_000_000), .awake) catch {};
+        std.Io.sleep(self.io, .fromNanoseconds(20_000_000), .awake) catch {}; // zlint-disable-line suppressed-errors
 
         @atomicStore(bool, self.cancel, true, std.lang.AtomicOrder.release);
     }

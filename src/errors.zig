@@ -44,6 +44,20 @@ pub fn wrapCriticalError(
     comptime format: []const u8,
     args: anytype,
 ) anyerror {
+    logCriticalError(err, src, log, format, args);
+
+    return err;
+}
+
+/// Logs a critical error the same as wrapCriticalError, but does not return it -- for callers
+/// that cannot propagate the error (i.e. ffi functions returning a status code).
+pub fn logCriticalError(
+    err: anyerror,
+    src: std.lang.SourceLocation,
+    log: ?logging.Logger,
+    comptime format: []const u8,
+    args: anytype,
+) void {
     if (log) |l| {
         l.trace(
             "{s}:{s}:{d}: encountered error '{any}'",
@@ -63,8 +77,6 @@ pub fn wrapCriticalError(
             },
         );
     }
-
-    return err;
 }
 
 test "wrapCriticalErrorNullLog" {
