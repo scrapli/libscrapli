@@ -273,9 +273,13 @@ const ProxyWrapper = struct {
     pump_thread: ?std.Thread = null,
     // bytes already taken from one side but not yet accepted by the other; kept so that a
     // would-block on the destination never drops data
+    // SAFETY: only [to_channel_start..to_channel_end] is ever read, and that range is always
+    // written (by the read that sets to_channel_end) before it is read
     to_channel_buf: [4096]u8 = undefined,
     to_channel_start: usize = 0,
     to_channel_end: usize = 0,
+    // SAFETY: only [to_pipe_start..to_pipe_end] is ever read, and that range is always written
+    // (by the channel read that sets to_pipe_end) before it is read
     to_pipe_buf: [4096]u8 = undefined,
     to_pipe_start: usize = 0,
     to_pipe_end: usize = 0,
