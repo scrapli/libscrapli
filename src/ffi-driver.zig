@@ -975,7 +975,10 @@ fn ffiDriverInitPollFdExhaustionForTests(
     try std.testing.expectEqual(fd_before_driver_init, try lowestFreeFdForTests());
 
     const original_limits = try std.posix.getrlimit(.NOFILE);
-    defer std.posix.setrlimit(.NOFILE, original_limits) catch {};
+    // failing to restore the limit would break every later test in the run, so fail loudly
+    defer std.posix.setrlimit(.NOFILE, original_limits) catch |err| {
+        std.debug.panic("failed restoring NOFILE rlimit: {any}", .{err});
+    };
 
     // the real driver gets fds [fd_before_driver_init, fd_after_driver_init), the very next fd
     // (the first half of the poll fds pipe) is >= the soft limit -> EMFILE
