@@ -2,16 +2,16 @@ const std = @import("std");
 
 const ascii = @import("ascii.zig");
 const auth = @import("auth.zig");
-const bytes = @import("bytes.zig");
 const bytes_check = @import("bytes-check.zig");
+const bytes = @import("bytes.zig");
 const cancellation = @import("cancellation.zig");
+const operation = @import("cli-operation.zig");
 const errors = @import("errors.zig");
 const logging = @import("logging.zig");
-const operation = @import("cli-operation.zig");
 const queue = @import("queue.zig");
 const re = @import("re.zig");
-const transport = @import("transport.zig");
 const transport_test = @import("transport-test.zig");
+const transport = @import("transport.zig");
 
 const default_return_char: []const u8 = "\n";
 

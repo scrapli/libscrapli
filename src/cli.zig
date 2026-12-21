@@ -1,15 +1,15 @@
 const std = @import("std");
 
 const auth = @import("auth.zig");
-const bytes = @import("bytes.zig");
 const bytes_check = @import("bytes-check.zig");
-const errors = @import("errors.zig");
-const logging = @import("logging.zig");
+const bytes = @import("bytes.zig");
 const mode = @import("cli-mode.zig");
 const operation = @import("cli-operation.zig");
 const platform = @import("cli-platform.zig");
-const re = @import("re.zig");
 const result = @import("cli-result.zig");
+const errors = @import("errors.zig");
+const logging = @import("logging.zig");
+const re = @import("re.zig");
 const session = @import("session.zig");
 const transport = @import("transport.zig");
 

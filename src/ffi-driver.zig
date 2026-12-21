@@ -1,15 +1,15 @@
 // zlinter-disable no_panic - ignoring as we do panic on things that *really* should not happen
 const std = @import("std");
 
+const platform = @import("cli-platform.zig");
+const result = @import("cli-result.zig");
 const cli = @import("cli.zig");
 const errors = @import("errors.zig");
 const ffi_operations = @import("ffi-operations.zig");
 const logging = @import("logging.zig");
-const netconf = @import("netconf.zig");
-const platform = @import("cli-platform.zig");
-const queue = @import("queue.zig");
-const result = @import("cli-result.zig");
 const result_netconf = @import("netconf-result.zig");
+const netconf = @import("netconf.zig");
+const queue = @import("queue.zig");
 
 /// The static sleep duration for waiting for the ffi driver operation thread to be running.
 pub const operation_thread_ready_sleep: u64 = 2_500;

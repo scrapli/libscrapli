@@ -4,8 +4,8 @@ const auth = @import("auth.zig");
 const cli = @import("cli.zig");
 const ffi_common = @import("ffi-common.zig");
 const logging = @import("logging.zig");
-const netconf = @import("netconf.zig");
 const netconf_operation = @import("netconf-operation.zig");
+const netconf = @import("netconf.zig");
 const session = @import("session.zig");
 const transport = @import("transport.zig");
 

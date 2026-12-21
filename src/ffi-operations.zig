@@ -1,9 +1,9 @@
 const std = @import("std");
 
 const mode = @import("cli-mode.zig");
-const netconf_operation = @import("netconf-operation.zig");
 const operation = @import("cli-operation.zig");
 const result = @import("cli-result.zig");
+const netconf_operation = @import("netconf-operation.zig");
 const result_netconf = @import("netconf-result.zig");
 
 /// Result is a tagged union of cli and netconf result types.

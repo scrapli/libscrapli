@@ -2,11 +2,11 @@ const std = @import("std");
 
 const yaml = @import("yaml");
 
-const cli = @import("cli.zig");
-const file = @import("file.zig");
 const mode = @import("cli-mode.zig");
 const operation = @import("cli-operation.zig");
 const result = @import("cli-result.zig");
+const cli = @import("cli.zig");
+const file = @import("file.zig");
 
 /// OnXCallback is a type of a on open/close callback.
 pub const OnXCallback = *const fn (

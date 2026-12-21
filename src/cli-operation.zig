@@ -1,5 +1,5 @@
-const cli = @import("cli.zig");
 const mode = @import("cli-mode.zig");
+const cli = @import("cli.zig");
 
 /// Is the max amount of read callbacks we support, static so we can do things without allocations.
 pub const max_ffi_read_with_callbacks_callbacks = 32;

@@ -8,8 +8,8 @@ const ffi_args_to_options = @import("ffi-args-to-netconf-options.zig");
 const ffi_common = @import("ffi-common.zig");
 const ffi_driver = @import("ffi-driver.zig");
 const ffi_operations = @import("ffi-operations.zig");
-const netconf = @import("netconf.zig");
 const result = @import("netconf-result.zig");
+const netconf = @import("netconf.zig");
 
 /// For forcing inclusion in the ffi-root.zig entrypoint we use for the ffi layer
 pub const noop = true;
