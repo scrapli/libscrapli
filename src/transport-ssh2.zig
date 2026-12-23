@@ -2608,12 +2608,565 @@ pub const Transport = struct {
         }
     }
 
+    /// Sends `data` as a file to `destination` on the device with scp (the legacy rcp style
+    /// protocol, `scp -t`, which is what ios/ios-xe and friends speak). The transfer runs over its
+    /// own, short lived ssh connection built from this transport's options (so incl. proxy jump
+    /// and keepalives) and the given host/port/auth: ios-xe refuses a second session channel on
+    /// a connection, so the scp exec can not share the connection of the open shell. The shell
+    /// session (and its read loop) is never touched.
+    pub fn sendFile(
+        self: *Transport,
+        cancel: ?*bool,
+        start_time: std.Io.Timestamp,
+        operation_timeout_ns: u64,
+        host: []const u8,
+        port: u16,
+        auth_options: auth.Options,
+        destination: []const u8,
+        data: []const u8,
+        mode: u32,
+    ) !void {
+        self.log.info("ssh2.Transport sendFile requested", .{});
+
+        var t = try Transport.init(self.allocator, self.io, self.log, self.options);
+        defer t.deinit();
+
+        t.scpConnectAndSend(
+            cancel,
+            start_time,
+            operation_timeout_ns,
+            host,
+            port,
+            auth_options,
+            destination,
+            data,
+            mode,
+        ) catch |err| {
+            self.last_error.set(t.last_error.get());
+
+            return err;
+        };
+    }
+
+    fn scpConnectAndSend(
+        self: *Transport,
+        cancel: ?*bool,
+        start_time: std.Io.Timestamp,
+        operation_timeout_ns: u64,
+        host: []const u8,
+        port: u16,
+        auth_options: auth.Options,
+        destination: []const u8,
+        data: []const u8,
+        mode: u32,
+    ) !void {
+        // validate before connecting, no point in a connection for a header we can not send
+        var command_buf: [scp_max_destination_len + 16]u8 = undefined;
+        const command = scpCommand(&command_buf, destination) catch {
+            self.last_error.set(
+                "ssh2.Transport sendFile: invalid destination, must be non-empty, at most " ++
+                    "1024 bytes, without control characters and naming a file",
+            );
+
+            return errors.ScrapliError.Operation;
+        };
+
+        var header_buf: [scp_max_destination_len + 64]u8 = undefined;
+        const header = scpFileHeader(&header_buf, mode, data.len, destination) catch {
+            self.last_error.set("ssh2.Transport sendFile: invalid destination file name");
+
+            return errors.ScrapliError.Operation;
+        };
+
+        defer self.close();
+
+        {
+            errdefer {
+                if (self.proxy_wrapper) |pw| {
+                    pw.stop();
+                }
+            }
+
+            try self.connect(cancel, start_time, operation_timeout_ns, host, port, auth_options);
+        }
+
+        // from here on the bytes between jump host channel and proxied session are pumped from
+        // this thread in scpWait -- the wrapper threads would use the jump host session
+        // concurrently with us
+        if (self.proxy_wrapper) |pw| {
+            pw.stop();
+        }
+
+        const channel = try self.scpOpenChannel(cancel, start_time, operation_timeout_ns);
+        defer {
+            self.scpCloseChannel(cancel, start_time, operation_timeout_ns, channel);
+
+            self.session_lock.lock(self.io) catch {};
+            defer self.session_lock.unlock(self.io);
+
+            libssh2FreeChannel(self.io, channel, self.log);
+        }
+
+        try self.scpExec(cancel, start_time, operation_timeout_ns, channel, command);
+        try self.scpReadResponse(cancel, start_time, operation_timeout_ns, channel, "exec");
+
+        try self.scpWriteAll(cancel, start_time, operation_timeout_ns, channel, header);
+        try self.scpReadResponse(cancel, start_time, operation_timeout_ns, channel, "header");
+
+        try self.scpWriteAll(cancel, start_time, operation_timeout_ns, channel, data);
+        try self.scpWriteAll(cancel, start_time, operation_timeout_ns, channel, &[_]u8{0});
+        try self.scpReadResponse(cancel, start_time, operation_timeout_ns, channel, "data");
+
+        self.log.info(
+            "ssh2.Transport sendFile: sent {d} bytes to '{s}'",
+            .{ data.len, destination },
+        );
+    }
+
+    fn scpDeviceSession(self: *Transport) *ssh2.LIBSSH2_SESSION {
+        return self.proxy_session orelse self.initial_session.?;
+    }
+
+    fn scpCheckDeadline(
+        self: *Transport,
+        cancel: ?*bool,
+        start_time: std.Io.Timestamp,
+        operation_timeout_ns: u64,
+    ) !void {
+        if (cancellation.cancelled(cancel)) {
+            self.last_error.set("ssh2.Transport sendFile: operation cancelled");
+
+            return errors.ScrapliError.Cancelled;
+        }
+
+        if (operation_timeout_ns != 0 and
+            start_time.untilNow(self.io, .awake).nanoseconds > operation_timeout_ns)
+        {
+            self.last_error.set("ssh2.Transport sendFile: operation timeout exceeded");
+
+            return errors.ScrapliError.TimeoutExceeded;
+        }
+    }
+
+    /// Moves pending bytes between the jump host channel and the proxied session's socket pair,
+    /// returning true if anything moved.
+    fn scpPumpProxy(self: *Transport, pw: *ProxyWrapper) !bool {
+        // the pumps drive the jump host session, which the session lock guards
+        try self.session_lock.lock(self.io);
+        defer self.session_lock.unlock(self.io);
+
+        var progressed = false;
+
+        // bounded so a fast stream can not starve the deadline/cancel checks of our caller
+        for (0..64) |_| {
+            var moved = true;
+
+            pw.pipeToChannel() catch |err| switch (err) {
+                error.WouldBlock => moved = false,
+                else => {
+                    self.last_error.set("ssh2.Transport sendFile: proxy jump connection failed");
+
+                    return err;
+                },
+            };
+
+            const to_channel_moved = moved;
+            moved = true;
+
+            pw.channelToPipe() catch |err| switch (err) {
+                error.WouldBlock => moved = false,
+                else => {
+                    self.last_error.set("ssh2.Transport sendFile: proxy jump connection closed");
+
+                    return err;
+                },
+            };
+
+            if (!to_channel_moved and !moved) {
+                break;
+            }
+
+            progressed = true;
+        }
+
+        return progressed;
+    }
+
+    /// Is the "eagain" step of every scp loop: checks deadline/cancel, pumps proxy jump bytes,
+    /// sends a due keepalive and, if nothing moved, waits a little for the socket.
+    fn scpWait(
+        self: *Transport,
+        cancel: ?*bool,
+        start_time: std.Io.Timestamp,
+        operation_timeout_ns: u64,
+    ) !void {
+        try self.scpCheckDeadline(cancel, start_time, operation_timeout_ns);
+
+        var progressed = false;
+
+        if (self.proxy_wrapper) |pw| {
+            progressed = try self.scpPumpProxy(pw);
+        }
+
+        _ = try self.sendKeepalive();
+
+        if (!progressed) {
+            // short wait: an eagain on write (window/socket full) is not signalled by readability
+            try self.waiter.waitTimeout(self.socket.?, scp_wait_ms);
+        }
+    }
+
+    fn scpOpenChannel(
+        self: *Transport,
+        cancel: ?*bool,
+        start_time: std.Io.Timestamp,
+        operation_timeout_ns: u64,
+    ) !*ssh2.LIBSSH2_CHANNEL {
+        const session = self.scpDeviceSession();
+
+        while (true) {
+            try self.session_lock.lock(self.io);
+            const channel = libssh2ChannelOpenSession(session);
+            const rc = ssh2.libssh2_session_last_errno(session);
+            self.session_lock.unlock(self.io);
+
+            if (channel) |chan| {
+                return chan;
+            }
+
+            if (rc == ssh2.LIBSSH2_ERROR_EAGAIN) {
+                try self.scpWait(cancel, start_time, operation_timeout_ns);
+
+                continue;
+            }
+
+            self.last_error.setFmt(
+                "ssh2.Transport sendFile: device refused opening a session channel, rc {d}",
+                .{rc},
+                "ssh2.Transport sendFile: device refused opening a session channel",
+            );
+
+            return errors.ScrapliError.Transport;
+        }
+    }
+
+    fn scpExec(
+        self: *Transport,
+        cancel: ?*bool,
+        start_time: std.Io.Timestamp,
+        operation_timeout_ns: u64,
+        channel: *ssh2.LIBSSH2_CHANNEL,
+        command: []const u8,
+    ) !void {
+        const request = "exec";
+
+        while (true) {
+            try self.session_lock.lock(self.io);
+            const rc = ssh2.libssh2_channel_process_startup(
+                channel,
+                request.ptr,
+                request.len,
+                command.ptr,
+                @intCast(command.len),
+            );
+            self.session_lock.unlock(self.io);
+
+            if (rc == 0) {
+                return;
+            } else if (rc == ssh2.LIBSSH2_ERROR_EAGAIN) {
+                try self.scpWait(cancel, start_time, operation_timeout_ns);
+
+                continue;
+            }
+
+            self.last_error.setFmt(
+                "ssh2.Transport sendFile: device refused the scp exec request (is the scp " ++
+                    "server enabled?), rc {d}",
+                .{rc},
+                "ssh2.Transport sendFile: device refused the scp exec request",
+            );
+
+            return errors.ScrapliError.Operation;
+        }
+    }
+
+    fn scpWriteAll(
+        self: *Transport,
+        cancel: ?*bool,
+        start_time: std.Io.Timestamp,
+        operation_timeout_ns: u64,
+        channel: *ssh2.LIBSSH2_CHANNEL,
+        buf: []const u8,
+    ) !void {
+        var written: usize = 0;
+
+        while (written < buf.len) {
+            // deadline/cancel are also checked while data flows, not only on eagain
+            try self.scpCheckDeadline(cancel, start_time, operation_timeout_ns);
+
+            const remaining = buf[written..];
+            const chunk = remaining[0..@min(remaining.len, scp_write_chunk_size)];
+
+            try self.session_lock.lock(self.io);
+            const n = ssh2.libssh2_channel_write_ex(channel, 0, chunk.ptr, chunk.len);
+            self.session_lock.unlock(self.io);
+
+            if (n == ssh2.LIBSSH2_ERROR_EAGAIN or n == 0) {
+                try self.scpWait(cancel, start_time, operation_timeout_ns);
+
+                continue;
+            }
+
+            if (n < 0) {
+                self.last_error.setFmt(
+                    "ssh2.Transport sendFile: write failed after {d} of {d} bytes, rc {d}",
+                    .{ written, buf.len, n },
+                    "ssh2.Transport sendFile: write failed",
+                );
+
+                return errors.ScrapliError.Transport;
+            }
+
+            written += @intCast(n);
+
+            if (self.proxy_wrapper) |pw| {
+                _ = try self.scpPumpProxy(pw);
+            }
+        }
+    }
+
+    /// Reads one scp protocol response; errors w/ the device's message if it is not an "ok".
+    fn scpReadResponse(
+        self: *Transport,
+        cancel: ?*bool,
+        start_time: std.Io.Timestamp,
+        operation_timeout_ns: u64,
+        channel: *ssh2.LIBSSH2_CHANNEL,
+        step: []const u8,
+    ) !void {
+        var buf: [512]u8 = undefined;
+        var len: usize = 0;
+
+        while (true) {
+            switch (parseScpResponse(buf[0..len])) {
+                .ok => return,
+                .err => |message| {
+                    self.last_error.setFmt(
+                        "ssh2.Transport sendFile: device scp error after {s}: {s}",
+                        .{ step, std.mem.trim(u8, message, " \t\r\n") },
+                        "ssh2.Transport sendFile: device scp error",
+                    );
+
+                    return errors.ScrapliError.Operation;
+                },
+                .incomplete => {},
+            }
+
+            if (len == buf.len) {
+                self.last_error.setFmt(
+                    "ssh2.Transport sendFile: unexpected scp response after {s}: {s}",
+                    .{ step, buf[0..@min(len, 256)] },
+                    "ssh2.Transport sendFile: unexpected scp response",
+                );
+
+                return errors.ScrapliError.Operation;
+            }
+
+            try self.session_lock.lock(self.io);
+            const n = ssh2.libssh2_channel_read_ex(channel, 0, &buf[len], buf.len - len);
+            const eof = ssh2.libssh2_channel_eof(channel) == 1;
+            self.session_lock.unlock(self.io);
+
+            if (n > 0) {
+                len += @intCast(n);
+
+                continue;
+            }
+
+            if (n < 0 and n != ssh2.LIBSSH2_ERROR_EAGAIN) {
+                self.last_error.setFmt(
+                    "ssh2.Transport sendFile: read failed after {s}, rc {d}",
+                    .{ step, n },
+                    "ssh2.Transport sendFile: read failed",
+                );
+
+                return errors.ScrapliError.Transport;
+            }
+
+            if (eof) {
+                var stderr_buf: [256]u8 = undefined;
+                const stderr = self.scpReadStderr(channel, &stderr_buf);
+
+                self.last_error.setFmt(
+                    "ssh2.Transport sendFile: device closed the scp channel after {s}: {s}{s}",
+                    .{
+                        step,
+                        std.mem.trim(u8, buf[0..len], " \t\r\n\x00\x01\x02"),
+                        std.mem.trim(u8, stderr, " \t\r\n"),
+                    },
+                    "ssh2.Transport sendFile: device closed the scp channel",
+                );
+
+                return errors.ScrapliError.Operation;
+            }
+
+            try self.scpWait(cancel, start_time, operation_timeout_ns);
+        }
+    }
+
+    fn scpReadStderr(self: *Transport, channel: *ssh2.LIBSSH2_CHANNEL, buf: []u8) []const u8 {
+        self.session_lock.lock(self.io) catch return "";
+        defer self.session_lock.unlock(self.io);
+
+        const n = ssh2.libssh2_channel_read_ex(
+            channel,
+            ssh2.SSH_EXTENDED_DATA_STDERR,
+            buf.ptr,
+            buf.len,
+        );
+
+        if (n <= 0) {
+            return "";
+        }
+
+        return buf[0..@intCast(n)];
+    }
+
+    /// Best effort: sends eof, waits (briefly) for the device to finish and closes the channel.
+    /// The connection is torn down right after anyway, so failures here are only logged.
+    fn scpCloseChannel(
+        self: *Transport,
+        cancel: ?*bool,
+        start_time: std.Io.Timestamp,
+        operation_timeout_ns: u64,
+        channel: *ssh2.LIBSSH2_CHANNEL,
+    ) void {
+        const close_start = std.Io.Timestamp.now(self.io, .awake);
+
+        var sent_eof = false;
+
+        while (close_start.untilNow(self.io, .awake).nanoseconds < scp_close_timeout_ns) {
+            self.session_lock.lock(self.io) catch return;
+            const rc = if (!sent_eof)
+                ssh2.libssh2_channel_send_eof(channel)
+            else
+                ssh2.libssh2_channel_close(channel);
+            self.session_lock.unlock(self.io);
+
+            if (rc == 0) {
+                if (sent_eof) {
+                    return;
+                }
+
+                sent_eof = true;
+
+                continue;
+            }
+
+            if (rc != ssh2.LIBSSH2_ERROR_EAGAIN) {
+                self.log.debug("ssh2.Transport sendFile: closing scp channel, rc {d}", .{rc});
+
+                return;
+            }
+
+            // zlint-disable suppressed-errors -- best effort, see above
+            self.scpWait(cancel, start_time, operation_timeout_ns) catch return;
+        }
+
+        self.log.debug("ssh2.Transport sendFile: timed out closing scp channel", .{});
+    }
+
     /// Unblocks any in progress reads and sets the prepare close flag, this prevents us from
     /// making a final read the fd that we are about to nuke.
     pub fn prepareClose(self: *Transport) !void {
         try self.waiter.unblock();
     }
 };
+
+/// Longest scp destination we accept -- also bounds the stack buffers for command and header.
+const scp_max_destination_len: usize = 1024;
+/// Most bytes handed to a single channel write during an scp transfer.
+const scp_write_chunk_size: usize = 32_768;
+/// Longest wait for socket activity before an scp loop checks deadline/cancel/keepalive again.
+const scp_wait_ms: u32 = 5;
+/// Longest (best effort) wait for the device to close the scp channel after a transfer.
+const scp_close_timeout_ns: u64 = 5 * std.time.ns_per_s;
+
+/// Is a parsed response of a remote `scp -t` (sink) to the source.
+pub const ScpResponse = union(enum) {
+    /// not enough bytes yet
+    incomplete,
+    /// a single 0x00 -- go ahead/success
+    ok,
+    /// 0x01 (warning) or 0x02 (fatal) plus message, or a newline terminated line not speaking the
+    /// protocol at all (devices print cli style errors like "% Invalid input" there)
+    err: []const u8,
+};
+
+/// Parses the response of an scp sink from the start of buf.
+pub fn parseScpResponse(buf: []const u8) ScpResponse {
+    if (buf.len == 0) {
+        return .incomplete;
+    }
+
+    if (buf[0] == 0) {
+        return .ok;
+    }
+
+    const newline = std.mem.findScalar(u8, buf, '\n') orelse return .incomplete;
+
+    if (buf[0] == 1 or buf[0] == 2) {
+        return .{ .err = buf[1..newline] };
+    }
+
+    return .{ .err = buf[0..newline] };
+}
+
+fn scpDestinationValid(destination: []const u8) bool {
+    if (destination.len == 0 or destination.len > scp_max_destination_len) {
+        return false;
+    }
+
+    for (destination) |char| {
+        if (char < 0x20 or char == 0x7f) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/// Writes the remote command for an scp upload ("scp -t <destination>") into buf. The destination
+/// is passed as is -- network os scp servers do not run a shell, they parse the path themselves.
+pub fn scpCommand(buf: []u8, destination: []const u8) ![]const u8 {
+    if (!scpDestinationValid(destination)) {
+        return errors.ScrapliError.Operation;
+    }
+
+    return std.fmt.bufPrint(buf, "scp -t {s}", .{destination});
+}
+
+/// Returns the file name part of an scp destination: whatever follows the last '/' or ':' (so
+/// "flash:a.cfg", "harddisk:/a.cfg" and "/tmp/a.cfg" all give "a.cfg").
+pub fn scpFileName(destination: []const u8) []const u8 {
+    const idx = std.mem.findLastAny(u8, destination, "/:") orelse return destination;
+
+    return destination[idx + 1 ..];
+}
+
+/// Writes the scp file header ("C<mode> <size> <name>\n") into buf.
+pub fn scpFileHeader(buf: []u8, mode: u32, size: usize, destination: []const u8) ![]const u8 {
+    if (!scpDestinationValid(destination)) {
+        return errors.ScrapliError.Operation;
+    }
+
+    const name = scpFileName(destination);
+    if (name.len == 0) {
+        return errors.ScrapliError.Operation;
+    }
+
+    return std.fmt.bufPrint(buf, "C{o:0>4} {d} {s}\n", .{ mode & 0o7777, size, name });
+}
 
 fn kbdInteractiveCallback(
     name: [*c]const u8,
@@ -2666,6 +3219,59 @@ test "transportInit" {
 
 test "refAllDecls" {
     std.testing.refAllDecls(Transport);
+}
+
+test "parseScpResponse" {
+    try std.testing.expectEqual(ScpResponse.incomplete, parseScpResponse(""));
+    try std.testing.expectEqual(ScpResponse.ok, parseScpResponse("\x00"));
+    try std.testing.expectEqual(ScpResponse.incomplete, parseScpResponse("\x01scp: no"));
+    try std.testing.expectEqualStrings(
+        "scp: nosuchfs:x: No such file",
+        parseScpResponse("\x01scp: nosuchfs:x: No such file\n").err,
+    );
+    try std.testing.expectEqualStrings("fatal", parseScpResponse("\x02fatal\nmore").err);
+    try std.testing.expectEqualStrings(
+        "% Invalid input detected",
+        parseScpResponse("% Invalid input detected\n").err,
+    );
+}
+
+test "scpCommand" {
+    var buf: [scp_max_destination_len + 16]u8 = undefined;
+
+    try std.testing.expectEqualStrings(
+        "scp -t flash:candidate.cfg",
+        try scpCommand(&buf, "flash:candidate.cfg"),
+    );
+    try std.testing.expectError(errors.ScrapliError.Operation, scpCommand(&buf, ""));
+    try std.testing.expectError(errors.ScrapliError.Operation, scpCommand(&buf, "a\nb"));
+    const too_long: [scp_max_destination_len + 1]u8 = @splat('x');
+    try std.testing.expectError(errors.ScrapliError.Operation, scpCommand(&buf, &too_long));
+}
+
+test "scpFileName" {
+    try std.testing.expectEqualStrings("a.cfg", scpFileName("flash:a.cfg"));
+    try std.testing.expectEqualStrings("a.cfg", scpFileName("harddisk:/a.cfg"));
+    try std.testing.expectEqualStrings("a.cfg", scpFileName("bootflash:dir/a.cfg"));
+    try std.testing.expectEqualStrings("a.cfg", scpFileName("a.cfg"));
+    try std.testing.expectEqualStrings("", scpFileName("flash:"));
+}
+
+test "scpFileHeader" {
+    var buf: [scp_max_destination_len + 64]u8 = undefined;
+
+    try std.testing.expectEqualStrings(
+        "C0644 2048 candidate.cfg\n",
+        try scpFileHeader(&buf, 0o644, 2048, "flash:candidate.cfg"),
+    );
+    try std.testing.expectEqualStrings(
+        "C0600 0 a\n",
+        try scpFileHeader(&buf, 0o100600, 0, "harddisk:/a"),
+    );
+    try std.testing.expectError(
+        errors.ScrapliError.Operation,
+        scpFileHeader(&buf, 0o644, 1, "flash:"),
+    );
 }
 
 fn transportInitForAllocFailures(allocator: std.mem.Allocator) !void {

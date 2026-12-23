@@ -1,6 +1,7 @@
 const std = @import("std");
 
 const auth = @import("auth.zig");
+const errors = @import("errors.zig");
 const logging = @import("logging.zig");
 const transport_bin = @import("transport-bin.zig");
 const transport_ssh2 = @import("transport-ssh2.zig");
@@ -183,6 +184,45 @@ pub const Transport = struct {
             },
             else => {
                 return false;
+            },
+        }
+    }
+
+    /// Sends data as a file to destination on the device (scp) -- ssh2 transport only.
+    pub fn sendFile(
+        self: *Transport,
+        start_time: std.Io.Timestamp,
+        cancel: ?*bool,
+        operation_timeout_ns: u64,
+        host: []const u8,
+        port: u16,
+        auth_options: auth.Options,
+        destination: []const u8,
+        data: []const u8,
+        mode: u32,
+    ) !void {
+        switch (self.implementation) {
+            Kind.ssh2 => {
+                try self.implementation.ssh2.sendFile(
+                    cancel,
+                    start_time,
+                    operation_timeout_ns,
+                    host,
+                    port,
+                    auth_options,
+                    destination,
+                    data,
+                    mode,
+                );
+            },
+            else => {
+                return errors.wrapCriticalError(
+                    errors.ScrapliError.Operation,
+                    @src(),
+                    self.log,
+                    "transport.Transport sendFile: only supported with the ssh2 transport",
+                    .{},
+                );
             },
         }
     }
