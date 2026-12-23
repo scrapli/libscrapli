@@ -96,13 +96,10 @@ pub const KqueueWaiter = struct {
         const o_out = &out;
         const changelist = &[_]std.posix.Kevent{};
 
-        var timeout: std.posix.timespec = undefined;
-        if (timeout_ms) |ms| {
-            timeout = .{
-                .sec = @intCast(ms / std.time.ms_per_s),
-                .nsec = @intCast((ms % std.time.ms_per_s) * std.time.ns_per_ms),
-            };
-        }
+        const timeout: ?std.posix.timespec = if (timeout_ms) |ms| .{
+            .sec = @intCast(ms / std.time.ms_per_s),
+            .nsec = @intCast((ms % std.time.ms_per_s) * std.time.ns_per_ms),
+        } else null;
 
         while (true) {
             const rc = std.posix.system.kevent(
@@ -111,7 +108,7 @@ pub const KqueueWaiter = struct {
                 std.math.cast(c_int, changelist.len) orelse return error.Overflow,
                 o_out.ptr,
                 std.math.cast(c_int, out.len) orelse return error.Overflow,
-                if (timeout_ms != null) &timeout else null,
+                if (timeout) |*t| t else null,
             );
             switch (std.posix.errno(rc)) {
                 .SUCCESS => return,

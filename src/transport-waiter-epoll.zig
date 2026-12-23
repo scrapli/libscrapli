@@ -87,7 +87,14 @@ pub const EpollWaiter = struct {
                 std.mem.zeroes(std.posix.system.epoll_event),
             };
 
-            const timeout: i32 = if (timeout_ms) |ms| std.math.cast(i32, ms) orelse std.math.maxInt(i32) else -1;
+            const timeout: i32 = if (timeout_ms) |ms|
+                // it would only fail to cast if it was like a month or so, so i doubt folks will
+                // be using a keepalive like that anyway, but just bail out if we hit it for some
+                // reason
+                std.math.cast(i32, ms) orelse return errors.ScrapliError.Transport
+            else
+                -1;
+
             const rc = std.posix.system.epoll_wait(self.ep, &out, out.len, timeout);
 
             switch (std.posix.errno(rc)) {

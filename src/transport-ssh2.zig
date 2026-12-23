@@ -19,6 +19,10 @@ const default_eagain_delay_ns: u64 = 100_000;
 // case really only happened w/ srl in a test (`test "driver-netconf proxy-jump large rpc"`).
 const proxied_write_stall_timeout_ns: u64 = 30_000_000_000;
 
+/// max keepalive value we can have w/out an overflow. really shouldnt get hit ever since its like
+/// 25 days :).
+const max_keepalive_interval_s: u32 = std.math.maxInt(i32) / std.time.ms_per_s;
+
 fn libssh2Initialize() c_int {
     return ssh2.libssh2_init(0);
 }
@@ -552,10 +556,9 @@ pub const Options = struct {
     known_hosts_path: ?[]const u8 = null,
     libssh2_trace: bool = false,
     /// Seconds between ssh keepalives (keepalive@libssh2.org global requests) on the session to the
-    /// host we connect to -- with proxy jump that is the jump host, so the hop any middlebox (nat,
-    /// firewall, proxy with an idle timeout) sees. 0 (default) disables keepalives. Keepalives are
-    /// sent from the read loop while the connection is otherwise silent, so a long running quiet
-    /// command or an idle session between operations does not get the connection dropped.
+    /// host we connect to -- with proxy jump that is the jump host, so any intermediate middlebox
+    /// with some idle timeout (nat, firewall, proxy with an idle timeout) doesnt kill the
+    /// connection. default is zero which means no keepalive.
     keepalive_interval_s: u32 = 0,
     netconf: bool = false,
     proxy_jump_options: ?ProxyJumpOptions = null,
@@ -640,6 +643,19 @@ pub const Transport = struct {
                 log,
                 "ssh2.Transport init: failed inizializing libssh2, return code: {d}",
                 .{rc},
+            );
+        }
+
+        if (options.keepalive_interval_s > max_keepalive_interval_s) {
+            return errors.wrapCriticalError(
+                errors.ScrapliError.Transport,
+                @src(),
+                log,
+                "ssh2.Transport init: keepalive_interval_s {d} exceeds max {d}",
+                .{
+                    options.keepalive_interval_s,
+                    max_keepalive_interval_s,
+                },
             );
         }
 
@@ -738,10 +754,9 @@ pub const Transport = struct {
         self.log.info("ssh2.Transport open: authentication complete", .{});
 
         if (self.options.keepalive_interval_s > 0) {
-            // want_reply so the server answers, keeping traffic flowing in both directions
             ssh2.libssh2_keepalive_config(
                 self.initial_session.?,
-                1,
+                1, // <- want_reply, keep traffic going in both directions
                 self.options.keepalive_interval_s,
             );
         }
@@ -2364,9 +2379,10 @@ pub const Transport = struct {
         }
     }
 
-    /// Sends an ssh keepalive on the initial session if one is due; returns how long a read may
-    /// wait for data before the next keepalive is due, or null (wait forever) if keepalives are
-    /// disabled.
+    /// Sends an ssh keepalive on the initial session (the only one if no proxy jump, or the session
+    /// to the proxy jump host if configured as such). returning null is the same behavior as before
+    /// the keepalives were added -- wait forever (until kqueue/epoll waiter unblocks us due to
+    /// there being something to read), otherwise wait returned ms before next deeplaive is due.
     fn sendKeepalive(self: *Transport) !?u32 {
         if (self.options.keepalive_interval_s == 0) {
             return null;
@@ -2374,9 +2390,12 @@ pub const Transport = struct {
 
         var seconds_to_next: c_int = 0;
 
-        try self.session_lock.lock(self.io);
-        const rc = ssh2.libssh2_keepalive_send(self.initial_session.?, &seconds_to_next);
-        self.session_lock.unlock(self.io);
+        const rc = blk: {
+            try self.session_lock.lock(self.io);
+            defer self.session_lock.unlock(self.io);
+
+            break :blk ssh2.libssh2_keepalive_send(self.initial_session.?, &seconds_to_next);
+        };
 
         if (rc < 0) {
             self.last_error.set("ssh2.Transport sendKeepalive: keepalive send failed");
