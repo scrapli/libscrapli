@@ -69,6 +69,12 @@ const default_message_poll_interval_ns: u64 = 50_000_000;
 const default_initial_operation_max_search_depth: u64 = 256;
 const default_post_open_operation_max_search_depth: u64 = 32;
 
+const ParseMessageVersion1_1Result = union(enum) {
+    consumed: usize, // consumed a full message of this many bytes
+    incomplete, // we accidentally matched too early(?) or just need more bytes to finish a msg
+    trash, // trailing/non-chunk stuff, drop it in the trash
+};
+
 /// Options holds available options for the netconf driver.
 pub const Options = struct {
     logger: ?logging.Logger = null,
@@ -974,7 +980,15 @@ pub const Driver = struct {
                     try self.processFoundMessageVersion1_0(self.message_buf.items);
                 },
                 .version_1_1 => {
-                    try self.processFoundMessageVersion1_1(self.message_buf.items);
+                    const consumed = try self.processFoundMessageVersion1_1(self.message_buf.items);
+
+                    if (consumed < self.message_buf.items.len) {
+                        // a message is still arriving, drop what we stored and keep the rest for
+                        //  the next read
+                        self.message_buf.replaceRangeAssumeCapacity(0, consumed, &.{});
+
+                        return;
+                    }
                 },
             }
 
@@ -1233,39 +1247,47 @@ pub const Driver = struct {
         }
     }
 
+    /// returns how many bytes were consumed as complete message(s), remaining can keep being used.
     fn processFoundMessageVersion1_1(
         self: *Driver,
         buf: []const u8,
-    ) !void {
+    ) !usize {
         try self.parsed_scratch.reset(
             self.allocator,
             self.session.options.scratch_retain_max,
         );
 
-        // remaining is re-sliced past each completed message rather than recursing per message
-        // like this fn used to -- a drain buffer w/ many coalesced messages would grow the
-        // stack (and re-allocate scratch) per message otherwise
-        var remaining = buf;
+        var consumed_total: usize = 0;
 
-        while (remaining.len > 0) {
-            const consumed = try self.processSingleFoundMessageVersion1_1(
-                remaining,
-            ) orelse return;
+        while (consumed_total < buf.len) {
+            switch (try self.processSingleFoundMessageVersion1_1(buf[consumed_total..])) {
+                .consumed => |n| consumed_total += n,
+                .trash => return buf.len,
+                .incomplete => {
+                    // only whitespace left means we are done.
+                    for (buf[consumed_total..]) |c| {
+                        if (!std.ascii.isWhitespace(c)) {
+                            return consumed_total;
+                        }
+                    }
 
-            remaining = remaining[consumed..];
+                    return buf.len;
+                },
+            }
         }
+
+        return consumed_total;
     }
 
     /// Parses a single chunked framing (rfc6242) message from the front of buf, storing it via
     /// storeMessageOrSubscription when its end of message marker (##) is reached. Returns the
-    /// number of bytes consumed so the caller can continue with the rest of the buf, or null
-    /// when no complete message remains (trailing junk, or an incomplete tail which matches
-    /// the historical behavior of being silently dropped -- the process loop only hands over
-    /// bufs w/ a complete delimiter, so that is drain path territory only).
+    /// number of bytes consumed so the caller can continue with the rest of the buf, or incomplete
+    /// if we need to keep reading (if we accidentally entered here w/out the full output), or trash
+    /// if we need to just bin some trailing junk.
     fn processSingleFoundMessageVersion1_1(
         self: *Driver,
         buf: []const u8,
-    ) !?usize {
+    ) !ParseMessageVersion1_1Result {
         const truncated_error = "netconf.Driver processFoundMessageVersion1_1: failed " ++
             "parsing netconf message, message truncated";
 
@@ -1293,22 +1315,14 @@ pub const Driver = struct {
                 // we *must* have found a hash indicating a chunk size, but we didn't --
                 // something is wrong and/or we have trailing data like "Connection closed"
                 // kind of stuff
-                return null;
+                return .trash;
             }
 
             iter_idx += 1;
 
             if (iter_idx >= buf.len) {
-                // bare hash truncated at the end of the buffer
-                self.last_error.set(truncated_error);
-
-                return errors.wrapCriticalError(
-                    errors.ScrapliError.Driver,
-                    @src(),
-                    self.log,
-                    truncated_error,
-                    .{},
-                );
+                // bare hash truncated at the end of the buffer, prolly need to keep consuming
+                return .incomplete;
             }
 
             if (buf[iter_idx] == ascii.control_chars.hash_char) {
@@ -1324,7 +1338,9 @@ pub const Driver = struct {
 
                 try self.storeMessageOrSubscription(owned[0], owned[1]);
 
-                return iter_idx + 1;
+                return .{
+                    .consumed = iter_idx + 1,
+                };
             }
 
             // https://datatracker.ietf.org/doc/html/rfc6242#section-4.2 max chunk size is
@@ -1392,18 +1408,12 @@ pub const Driver = struct {
             }
 
             if (iter_idx + chunk_size >= buf.len) {
-                const last_error = "netconf.Driver processFoundMessageVersion1_1: failed " ++
-                    "parsing netconf message, next index to check out of range";
-
-                self.last_error.set(last_error);
-
-                return errors.wrapCriticalError(
-                    errors.ScrapliError.Driver,
-                    @src(),
-                    self.log,
-                    last_error,
+                self.log.debug(
+                    "netconf.Driver processFoundMessageVersion1_1 incomplete read",
                     .{},
                 );
+
+                return .incomplete;
             }
 
             // the framing run (whitespace/hash/size/newlines) between the previous chunk
@@ -1423,9 +1433,8 @@ pub const Driver = struct {
             removed_start = iter_idx;
         }
 
-        // ran out of buffer without seeing the ## end of message marker -- an incomplete
-        // trailing message, silently dropped
-        return null;
+        // ran out of buffer without seeing the ## end of message marker
+        return .incomplete;
     }
 
     /// Fetch a subscription message by ID. Caller owns returned memory -- w/ the allocator the
@@ -3530,11 +3539,39 @@ test "waitForMessageCancel" {
     );
 }
 
+const test_reply_101 = "<rpc-reply xmlns=\"urn:ietf:params:xml:ns:netconf:base:1.0\" " ++
+    "message-id=\"101\"><ok/></rpc-reply>";
+
+const test_reply_101_double_hash = "<rpc-reply " ++
+    "xmlns=\"urn:ietf:params:xml:ns:netconf:base:1.0\" message-id=\"101\">" ++
+    "<data><banner>\n##\nhello</banner></data></rpc-reply>";
+
+const test_reply_102 = "<rpc-reply xmlns=\"urn:ietf:params:xml:ns:netconf:base:1.0\" " ++
+    "message-id=\"102\"><ok/></rpc-reply>";
+
+/// Frames content as a single chunk rfc6242 message (chunk header, content, end of message).
+/// Inline so the result stays comptime-known and can be concatenated w/ ++ by callers.
+inline fn testFrameVersion1_1(comptime content: []const u8) []const u8 {
+    return "\n#" ++ std.fmt.comptimePrint("{d}", .{content.len}) ++ "\n" ++ content ++ "\n##\n";
+}
+
 test "processFoundMessageVersion1_1" {
+    const ExpectedMessage = struct {
+        id: u64,
+        content: []const u8,
+    };
+
+    // a partial second message -- header and some of its chunk, no end of message yet
+    const partial_102 = "\n#" ++ std.fmt.comptimePrint("{d}", .{test_reply_102.len}) ++ "\n" ++
+        test_reply_102[0..20];
+
     const cases = [_]struct {
         name: []const u8,
         input: []const u8,
-        expected: []const u8,
+        // null means "all of the input"
+        expected_consumed: ?usize = null,
+        expected_messages: []const ExpectedMessage = &.{},
+        expect_error: bool = false,
     }{
         .{
             .name = "simple",
@@ -3555,21 +3592,24 @@ test "processFoundMessageVersion1_1" {
             \\
             \\##
             ,
-            .expected =
-            \\<?xml version="1.0"?>
-            \\<rpc-reply message-id="101" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
-            \\ <data>
-            \\  <netconf-yang xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-man-netconf-cfg">
-            \\   <agent>
-            \\    <ssh>
-            \\     <enable></enable>
-            \\    </ssh>
-            \\   </agent>
-            \\  </netconf-yang>
-            \\ </data>
-            \\</rpc-reply>
-            \\
-            ,
+            .expected_messages = &.{.{
+                .id = 101,
+                .content =
+                \\<?xml version="1.0"?>
+                \\<rpc-reply message-id="101" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+                \\ <data>
+                \\  <netconf-yang xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-man-netconf-cfg">
+                \\   <agent>
+                \\    <ssh>
+                \\     <enable></enable>
+                \\    </ssh>
+                \\   </agent>
+                \\  </netconf-yang>
+                \\ </data>
+                \\</rpc-reply>
+                \\
+                ,
+            }},
         },
         .{
             .name = "erroneous-trailing-data",
@@ -3579,31 +3619,106 @@ test "processFoundMessageVersion1_1" {
             \\##
             \\Connection to localhost closed by remote host.
             ,
-            .expected =
-            \\<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="101"><ok/></rpc-reply>
-            ,
+            .expected_messages = &.{.{
+                .id = 101,
+                .content =
+                \\<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="101"><ok/></rpc-reply>
+                ,
+            }},
+        },
+        .{
+            // "##" inside chunk data is content, only the marker after the chunk ends the message
+            .name = "double hash in chunk data",
+            .input = testFrameVersion1_1(test_reply_101_double_hash),
+            .expected_messages = &.{
+                .{
+                    .id = 101,
+                    .content = test_reply_101_double_hash,
+                },
+            },
+        },
+        .{
+            // the complete first message is stored, the partial second is left for the caller
+            .name = "complete message then partial message",
+            .input = testFrameVersion1_1(test_reply_101) ++ partial_102,
+            .expected_consumed = testFrameVersion1_1(test_reply_101).len - 1,
+            .expected_messages = &.{
+                .{
+                    .id = 101,
+                    .content = test_reply_101,
+                },
+            },
+        },
+        // incomplete -- nothing consumed, caller keeps reading
+        .{
+            .name = "empty",
+            .input = "",
+            .expected_consumed = 0,
+        },
+        .{
+            .name = "bare hash at end",
+            .input = "#",
+            .expected_consumed = 0,
+        },
+        .{
+            .name = "chunk data truncated",
+            .input = "#10\nhello",
+            .expected_consumed = 0,
+        },
+        // trash or only whitespace -- all consumed (dropped), nothing stored
+        .{
+            .name = "trailing junk only",
+            .input = "Connection closed.",
+        },
+        .{
+            .name = "whitespace only",
+            .input = "\n\n",
+        },
+        // malformed
+        .{
+            .name = "digits truncated",
+            .input = "#123",
+            .expect_error = true,
+        },
+        .{
+            .name = "hash then garbage",
+            .input = "#x",
+            .expect_error = true,
         },
     };
 
     for (cases) |case| {
+        errdefer std.debug.print("case failed: {s}\n", .{case.name});
+
         const d = try Driver.init(
             std.testing.allocator,
             std.testing.io,
             "localhost",
             .{},
         );
-
         defer d.deinit();
 
         d.negotiated_version = .version_1_1;
 
-        try d.processFoundMessageVersion1_1(case.input);
+        const r = d.processFoundMessageVersion1_1(case.input);
 
-        const actual_kv = d.messages.fetchRemove(101);
-        defer d.allocator.free(actual_kv.?.value[0]);
-        defer d.allocator.free(actual_kv.?.value[1]);
+        if (case.expect_error) {
+            try std.testing.expectError(errors.ScrapliError.Driver, r);
 
-        try std.testing.expectEqualStrings(case.expected, actual_kv.?.value[1]);
+            continue;
+        }
+
+        try std.testing.expectEqual(case.expected_consumed orelse case.input.len, try r);
+
+        for (case.expected_messages) |expected| {
+            const kv = d.messages.fetchRemove(expected.id) orelse return error.TestExpectedMessage;
+            defer d.allocator.free(kv.value[0]);
+            defer d.allocator.free(kv.value[1]);
+
+            try std.testing.expectEqualStrings(expected.content, kv.value[1]);
+        }
+
+        try std.testing.expectEqual(0, d.messages.count());
     }
 }
 
@@ -3633,7 +3748,7 @@ test "processFoundMessageVersion1_1 handle multi message" {
 
     d.negotiated_version = .version_1_1;
 
-    try d.processFoundMessageVersion1_1(input);
+    try std.testing.expectEqual(input.len, try d.processFoundMessageVersion1_1(input));
 
     const first_kv = d.messages.fetchRemove(101);
     defer d.allocator.free(first_kv.?.value[0]);
@@ -3683,51 +3798,71 @@ test "processFoundMessageVersion1_1 handle multi message" {
     try std.testing.expectEqualStrings(second_expected_raw, second_raw);
 }
 
-test "processFoundMessageVersion1_1Truncated" {
-    // the eof drain path feeds this parser arbitrarily truncated data -- every case here
-    // panicked (index out of bounds) before the parser was bounds hardened
+test "processReadCallback version 1.1 double hash in chunk data" {
+    // rfc6242 only treats "##" as the end of message marker *between* chunks -- inside chunk
+    // data it is just content (a banner, a description, a comment...). feeding the input a
+    // byte at a time (like the file/test transport does w/ read_size 1) means a read ends right
+    // after the "##" inside the chunk, which must not be mistaken for the end of the message
+    // (see scrapligo #266 for the same issue on that side of things)
+    const two_messages = testFrameVersion1_1(test_reply_102) ++
+        testFrameVersion1_1(test_reply_101_double_hash);
+
     const cases = [_]struct {
         name: []const u8,
         input: []const u8,
-        expect_error: bool,
+        // bytes delivered in the first read, the rest arrive one byte at a time
+        first_read_len: usize = 0,
+        expected_ids: []const u64,
     }{
-        .{ .name = "bare hash at end", .input = "#", .expect_error = true },
-        .{ .name = "digits truncated", .input = "#123", .expect_error = true },
-        .{ .name = "size but no data", .input = "#4\n", .expect_error = true },
-        .{ .name = "chunk data truncated", .input = "#10\nhello", .expect_error = true },
-        .{ .name = "hash then garbage", .input = "#x", .expect_error = true },
-        .{ .name = "trailing junk only", .input = "Connection closed.", .expect_error = false },
-        .{ .name = "whitespace only", .input = "\n\n", .expect_error = false },
-        .{ .name = "empty", .input = "", .expect_error = false },
+        .{
+            .name = "single message",
+            .input = testFrameVersion1_1(test_reply_101_double_hash),
+            .expected_ids = &.{101},
+        },
+        .{
+            // the first read holds all of message 102 and ends right after the "##" inside
+            // message 101's chunk -- so 102 is stored and the callback has to trim it off and
+            // keep 101's bytes for the following reads
+            .name = "complete message then double hash message in one read",
+            .input = two_messages,
+            .first_read_len = comptime std.mem.indexOf(u8, two_messages, "<banner>\n##").? +
+                "<banner>\n##".len,
+            .expected_ids = &.{ 102, 101 },
+        },
     };
 
     for (cases) |case| {
+        errdefer std.debug.print("case failed: {s}\n", .{case.name});
+
         const d = try Driver.init(
             std.testing.allocator,
             std.testing.io,
             "localhost",
             .{},
         );
-
         defer d.deinit();
 
         d.negotiated_version = .version_1_1;
 
-        const r = d.processFoundMessageVersion1_1(case.input);
-
-        if (case.expect_error) {
-            std.testing.expectError(errors.ScrapliError.Driver, r) catch |err| {
-                std.debug.print("case failed: {s}\n", .{case.name});
-
-                return err;
-            };
-        } else {
-            r catch |err| {
-                std.debug.print("case failed: {s}\n", .{case.name});
-
-                return err;
-            };
+        if (case.first_read_len > 0) {
+            try Driver.processReadCallback(d, case.input[0..case.first_read_len]);
         }
+
+        for (case.first_read_len..case.input.len) |idx| {
+            try Driver.processReadCallback(d, case.input[idx .. idx + 1]);
+        }
+
+        for (case.expected_ids) |id| {
+            const kv = d.messages.fetchRemove(id) orelse return error.TestExpectedMessage;
+            defer d.allocator.free(kv.value[0]);
+            defer d.allocator.free(kv.value[1]);
+
+            const expected = if (id == 101) test_reply_101_double_hash else test_reply_102;
+
+            try std.testing.expectEqualStrings(expected, kv.value[1]);
+        }
+
+        try std.testing.expectEqual(0, d.messages.count());
     }
 }
 
