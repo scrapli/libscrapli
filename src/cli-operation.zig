@@ -17,6 +17,7 @@ pub const Kind = enum {
     send_inputs,
     send_prompted_input,
     read_with_callbacks,
+    send_file,
 };
 
 /// Controls how libscrapli processes inputs -- exact means we check for exactly the given input in
@@ -109,6 +110,17 @@ pub const SendPromptedInputOptions = struct {
     retain_trailing_prompt: bool = false,
     // input to send to abort the SendPromptedInput if things timeout or are cancelled
     abort_input: ?[]const u8 = null,
+};
+
+/// Holds options for the SendFile operation.
+pub const SendFileOptions = struct {
+    cancel: ?*bool = null,
+    // the remote path as the device expects it, e.g. "flash:candidate.cfg"
+    destination: []const u8,
+    // the file contents
+    data: []const u8,
+    // permission bits sent in the scp header
+    mode: u32 = 0o644,
 };
 
 /// Holds options for a ReadCallback -- used with ReadWithCallbacks.
