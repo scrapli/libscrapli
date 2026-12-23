@@ -714,37 +714,7 @@ pub const Transport = struct {
             }
         }
 
-        try self.initSocket(cancel, start_time, operation_timeout_ns, host, port);
-        try self.initSession(cancel, start_time, operation_timeout_ns);
-        self.logHostKey();
-        try self.initKnownHost(host, port);
-
-        if (auth_options.username != null and auth_options.password != null) {
-            const resolved_password = try auth_options.resolveAuthValue(auth_options.password.?);
-            self.auth_callback_data.password = @ptrCast(
-                @constCast(resolved_password),
-            );
-            self.auth_callback_data.password_len = resolved_password.len;
-        }
-
-        try self.authenticate(
-            cancel,
-            start_time,
-            operation_timeout_ns,
-            self.initial_session.?,
-            auth_options,
-        );
-
-        self.log.info("ssh2.Transport open: authentication complete", .{});
-
-        if (self.options.keepalive_interval_s > 0) {
-            // want_reply so the server answers, keeping traffic flowing in both directions
-            ssh2.libssh2_keepalive_config(
-                self.initial_session.?,
-                1,
-                self.options.keepalive_interval_s,
-            );
-        }
+        try self.connect(cancel, start_time, operation_timeout_ns, host, port, auth_options);
 
         var channel: ?*ssh2.LIBSSH2_CHANNEL = null;
 
@@ -759,17 +729,6 @@ pub const Transport = struct {
 
             channel = self.initial_channel;
         } else {
-            self.log.debug("ssh2.Transport open: start proxy jump", .{});
-
-            self.proxy_wrapper = try ProxyWrapper.init(self.allocator, self.io, self.log);
-
-            try self.openProxyChannel(
-                cancel,
-                start_time,
-                operation_timeout_ns,
-                auth_options,
-            );
-
             self.proxy_channel = try self.openChannel(
                 cancel,
                 start_time,
@@ -805,6 +764,64 @@ pub const Transport = struct {
         // channel (if in place obv)
         if (self.proxy_wrapper) |pw| {
             pw.stop();
+        }
+    }
+
+    /// Connects and authenticates to the host -- with proxy jump also opens the direct-tcpip
+    /// channel through the jump host and authenticates the proxied (device) session, leaving the
+    /// proxy wrapper threads running. Opens no channel on the device session.
+    fn connect(
+        self: *Transport,
+        cancel: ?*bool,
+        start_time: std.Io.Timestamp,
+        operation_timeout_ns: u64,
+        host: []const u8,
+        port: u16,
+        auth_options: auth.Options,
+    ) !void {
+        try self.initSocket(cancel, start_time, operation_timeout_ns, host, port);
+        try self.initSession(cancel, start_time, operation_timeout_ns);
+        self.logHostKey();
+        try self.initKnownHost(host, port);
+
+        if (auth_options.username != null and auth_options.password != null) {
+            const resolved_password = try auth_options.resolveAuthValue(auth_options.password.?);
+            self.auth_callback_data.password = @ptrCast(
+                @constCast(resolved_password),
+            );
+            self.auth_callback_data.password_len = resolved_password.len;
+        }
+
+        try self.authenticate(
+            cancel,
+            start_time,
+            operation_timeout_ns,
+            self.initial_session.?,
+            auth_options,
+        );
+
+        self.log.info("ssh2.Transport open: authentication complete", .{});
+
+        if (self.options.keepalive_interval_s > 0) {
+            // want_reply so the server answers, keeping traffic flowing in both directions
+            ssh2.libssh2_keepalive_config(
+                self.initial_session.?,
+                1,
+                self.options.keepalive_interval_s,
+            );
+        }
+
+        if (self.options.proxy_jump_options != null) {
+            self.log.debug("ssh2.Transport connect: start proxy jump", .{});
+
+            self.proxy_wrapper = try ProxyWrapper.init(self.allocator, self.io, self.log);
+
+            try self.openProxyChannel(
+                cancel,
+                start_time,
+                operation_timeout_ns,
+                auth_options,
+            );
         }
     }
 
