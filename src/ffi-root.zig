@@ -7,6 +7,7 @@ const ffi_driver = @import("ffi-driver.zig");
 const ffi_options = @import("ffi-options.zig");
 const ffi_root_cli = @import("ffi-root-cli.zig");
 const ffi_root_netconf = @import("ffi-root-netconf.zig");
+const netconf_operation = @import("netconf-operation.zig");
 const session = @import("session.zig");
 
 // zlinter-disable require_doc_comment
@@ -289,6 +290,45 @@ export fn ls_session_operation_timeout_ns(
     }
 
     return @backingInt(ffi_common.FfiResult.success);
+}
+
+test "ffi: netconf preferred version" {
+    const cases = [_]struct {
+        input: []const u8,
+        expected: ?netconf_operation.Version,
+    }{
+        .{ .input = "1.0", .expected = .version_1_0 },
+        .{ .input = "1.1", .expected = .version_1_1 },
+        .{ .input = "version_1_0", .expected = .version_1_0 },
+        .{ .input = "version_1_1", .expected = .version_1_1 },
+        .{ .input = "1.2", .expected = null },
+    };
+
+    for (cases) |case| {
+        errdefer std.debug.print("case failed: {s}\n", .{case.input});
+
+        var o = ffi_options.FFIOptions{
+            .user_data = 0,
+            .cli = .{},
+            .netconf = .{
+                .preferred_version = case.input.ptr,
+                .preferred_version_len = case.input.len,
+            },
+            .session = .{},
+            .auth = .{
+                .lookups = .{},
+            },
+            .transport = .{
+                .bin = .{},
+                .ssh2 = .{},
+                .test_ = .{},
+            },
+        };
+
+        const nc = o.netconfOptions(std.testing.allocator);
+
+        try std.testing.expectEqual(case.expected, nc.preferred_version);
+    }
 }
 
 test "ffi: ls_cli_alloc null host" {

@@ -440,14 +440,24 @@ pub const FFIOptions = extern struct {
         }
 
         if (self.netconf.preferred_version_len > 0) {
-            if (std.mem.eql(
-                u8,
-                @tagName(netconf_operation.Version.version_1_0),
-                self.netconf.preferred_version[0..self.netconf.preferred_version_len],
-            )) {
+            const preferred_version =
+                self.netconf.preferred_version[0..self.netconf.preferred_version_len];
+
+            // scrapli(go) sendsthe version as "1.0"/"1.1" which makes sense, but we'll also accept
+            // the enum tag names just for kicks.
+            if (std.mem.eql(u8, "1.0", preferred_version) or
+                std.mem.eql(u8, @tagName(netconf_operation.Version.version_1_0), preferred_version))
+            {
                 c.preferred_version = netconf_operation.Version.version_1_0;
-            } else {
+            } else if (std.mem.eql(u8, "1.1", preferred_version) or
+                std.mem.eql(u8, @tagName(netconf_operation.Version.version_1_1), preferred_version))
+            {
                 c.preferred_version = netconf_operation.Version.version_1_1;
+            } else if (l) |logger| {
+                logger.warn(
+                    "ffi-options netconfOptions: ignoring unknown preferred_version '{s}'",
+                    .{preferred_version},
+                );
             }
         }
 
