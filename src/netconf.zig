@@ -57,8 +57,10 @@ pub const version_1_0_capability_name = "urn:ietf:params:netconf:base:1.0";
 pub const version_1_1_capability_name = "urn:ietf:params:netconf:base:1.1";
 
 const base_capability_name = "urn:ietf:params:xml:ns:netconf:base:1.0";
-const with_defaults_capability_name = "urn:ietf:params:netconf:capability:with-defaults:1.0";
-const validate_capability_name = "urn:ietf:params:xml:ns:netconf:capability:validate:1.0";
+// note: the xml namespace of the with-defaults element, *not* the with-defaults capability
+// identifier (urn:ietf:params:netconf:capability:with-defaults:1.0) servers advertise in their
+// hello - see scrapligo #269
+const with_defaults_namespace = "urn:ietf:params:xml:ns:yang:ietf-netconf-with-defaults";
 const get_schema_capability_name = "urn:ietf:params:xml:ns:yang:ietf-netconf-monitoring";
 
 const message_id_attribute_prefix = "message-id=\"";
@@ -1677,7 +1679,7 @@ pub const Driver = struct {
         try writer.elementStart("with-defaults");
         try writer.bindNs(
             "",
-            with_defaults_capability_name,
+            with_defaults_namespace,
         );
         try writer.text(default_type.toString());
 
@@ -2490,8 +2492,8 @@ pub const Driver = struct {
             ),
         );
 
+        // validate is a base netconf operation, so it inherits the base namespace from the rpc
         try writer.elementStart("validate");
-        try writer.bindNs("", validate_capability_name);
 
         try Driver.addSourceElem(&writer, @tagName(options.source));
 
@@ -4074,7 +4076,7 @@ test "buildGetConfigElem" {
                 .defaults_type = operation.DefaultsType.report_all,
             },
             .expected =
-            \\<?xml version="1.0" encoding="UTF-8"?><rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="101"><get-config><source><running></running></source><filter type="subtree"><foo:interface/></filter><with-defaults xmlns="urn:ietf:params:netconf:capability:with-defaults:1.0">report-all</with-defaults></get-config></rpc>
+            \\<?xml version="1.0" encoding="UTF-8"?><rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="101"><get-config><source><running></running></source><filter type="subtree"><foo:interface/></filter><with-defaults xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-with-defaults">report-all</with-defaults></get-config></rpc>
             \\]]>]]>
             ,
         },
@@ -4088,8 +4090,8 @@ test "buildGetConfigElem" {
                 .defaults_type = operation.DefaultsType.report_all,
             },
             .expected =
-            \\#325
-            \\<?xml version="1.0" encoding="UTF-8"?><rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="101"><get-config><source><running></running></source><filter type="subtree"><foo:interface/></filter><with-defaults xmlns="urn:ietf:params:netconf:capability:with-defaults:1.0">report-all</with-defaults></get-config></rpc>
+            \\#327
+            \\<?xml version="1.0" encoding="UTF-8"?><rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="101"><get-config><source><running></running></source><filter type="subtree"><foo:interface/></filter><with-defaults xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-with-defaults">report-all</with-defaults></get-config></rpc>
             \\##
             ,
         },
@@ -5096,7 +5098,7 @@ test "buildValidateElem" {
             .driver_options = .{},
             .options = .{},
             .expected =
-            \\<?xml version="1.0" encoding="UTF-8"?><rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="101"><validate xmlns="urn:ietf:params:xml:ns:netconf:capability:validate:1.0"><source><running></running></source></validate></rpc>
+            \\<?xml version="1.0" encoding="UTF-8"?><rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="101"><validate><source><running></running></source></validate></rpc>
             \\]]>]]>
             ,
         },
@@ -5106,8 +5108,8 @@ test "buildValidateElem" {
             .driver_options = .{},
             .options = .{},
             .expected =
-            \\#234
-            \\<?xml version="1.0" encoding="UTF-8"?><rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="101"><validate xmlns="urn:ietf:params:xml:ns:netconf:capability:validate:1.0"><source><running></running></source></validate></rpc>
+            \\#171
+            \\<?xml version="1.0" encoding="UTF-8"?><rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="101"><validate><source><running></running></source></validate></rpc>
             \\##
             ,
         },
