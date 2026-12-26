@@ -75,6 +75,13 @@ pub const KqueueWaiter = struct {
 
     /// Waits until the given fd has something to read, or if the fd is unblocked.
     pub fn wait(self: *KqueueWaiter, fd: std.posix.fd_t) !void {
+        return self.waitTimeout(fd, null);
+    }
+
+    /// Waits until the given fd has something to read, the fd is unblocked, or (when set)
+    /// timeout_ms elapsed -- the latter lets callers do periodic work (like ssh keepalives) while
+    /// nothing arrives.
+    pub fn waitTimeout(self: *KqueueWaiter, fd: std.posix.fd_t, timeout_ms: ?u32) !void {
         if (self.fd == null) {
             try self.registerFd(fd);
         }
@@ -89,6 +96,11 @@ pub const KqueueWaiter = struct {
         const o_out = &out;
         const changelist = &[_]std.posix.Kevent{};
 
+        const timeout: ?std.posix.timespec = if (timeout_ms) |ms| .{
+            .sec = @intCast(ms / std.time.ms_per_s),
+            .nsec = @intCast((ms % std.time.ms_per_s) * std.time.ns_per_ms),
+        } else null;
+
         while (true) {
             const rc = std.posix.system.kevent(
                 self.kq,
@@ -96,7 +108,7 @@ pub const KqueueWaiter = struct {
                 std.math.cast(c_int, changelist.len) orelse return error.Overflow,
                 o_out.ptr,
                 std.math.cast(c_int, out.len) orelse return error.Overflow,
-                null,
+                if (timeout) |*t| t else null,
             );
             switch (std.posix.errno(rc)) {
                 .SUCCESS => return,

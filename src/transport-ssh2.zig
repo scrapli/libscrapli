@@ -19,6 +19,10 @@ const default_eagain_delay_ns: u64 = 100_000;
 // case really only happened w/ srl in a test (`test "driver-netconf proxy-jump large rpc"`).
 const proxied_write_stall_timeout_ns: u64 = 30_000_000_000;
 
+/// max keepalive value we can have w/out an overflow. really shouldnt get hit ever since its like
+/// 25 days :).
+const max_keepalive_interval_s: u32 = std.math.maxInt(i32) / std.time.ms_per_s;
+
 fn libssh2Initialize() c_int {
     return ssh2.libssh2_init(0);
 }
@@ -551,6 +555,11 @@ pub const ProxyJumpOptions = struct {
 pub const Options = struct {
     known_hosts_path: ?[]const u8 = null,
     libssh2_trace: bool = false,
+    /// Seconds between ssh keepalives (keepalive@libssh2.org global requests) on the session to the
+    /// host we connect to -- with proxy jump that is the jump host, so any intermediate middlebox
+    /// with some idle timeout (nat, firewall, proxy with an idle timeout) doesnt kill the
+    /// connection. default is zero which means no keepalive.
+    keepalive_interval_s: u32 = 0,
     netconf: bool = false,
     proxy_jump_options: ?ProxyJumpOptions = null,
 
@@ -634,6 +643,19 @@ pub const Transport = struct {
                 log,
                 "ssh2.Transport init: failed inizializing libssh2, return code: {d}",
                 .{rc},
+            );
+        }
+
+        if (options.keepalive_interval_s > max_keepalive_interval_s) {
+            return errors.wrapCriticalError(
+                errors.ScrapliError.Transport,
+                @src(),
+                log,
+                "ssh2.Transport init: keepalive_interval_s {d} exceeds max {d}",
+                .{
+                    options.keepalive_interval_s,
+                    max_keepalive_interval_s,
+                },
             );
         }
 
@@ -730,6 +752,14 @@ pub const Transport = struct {
         );
 
         self.log.info("ssh2.Transport open: authentication complete", .{});
+
+        if (self.options.keepalive_interval_s > 0) {
+            ssh2.libssh2_keepalive_config(
+                self.initial_session.?,
+                1, // <- want_reply, keep traffic going in both directions
+                self.options.keepalive_interval_s,
+            );
+        }
 
         var channel: ?*ssh2.LIBSSH2_CHANNEL = null;
 
@@ -2349,6 +2379,43 @@ pub const Transport = struct {
         }
     }
 
+    /// Sends an ssh keepalive on the initial session (the only one if no proxy jump, or the session
+    /// to the proxy jump host if configured as such). returning null is the same behavior as before
+    /// the keepalives were added -- wait forever (until kqueue/epoll waiter unblocks us due to
+    /// there being something to read), otherwise wait returned ms before next deeplaive is due.
+    fn sendKeepalive(self: *Transport) !?u32 {
+        if (self.options.keepalive_interval_s == 0) {
+            return null;
+        }
+
+        var seconds_to_next: c_int = 0;
+
+        const rc = blk: {
+            try self.session_lock.lock(self.io);
+            defer self.session_lock.unlock(self.io);
+
+            break :blk ssh2.libssh2_keepalive_send(self.initial_session.?, &seconds_to_next);
+        };
+
+        if (rc < 0) {
+            self.last_error.set("ssh2.Transport sendKeepalive: keepalive send failed");
+
+            return errors.wrapCriticalError(
+                errors.ScrapliError.Transport,
+                @src(),
+                self.log,
+                "ssh2.Transport sendKeepalive: keepalive send failed, return code: {d}",
+                .{rc},
+            );
+        }
+
+        // libssh2 reports whole seconds, so 0 means "due now" -- wait at least a second so we
+        // dont spin until the clock ticks over
+        const wait_s: u32 = @intCast(@max(seconds_to_next, 1));
+
+        return wait_s * std.time.ms_per_s;
+    }
+
     fn readStandard(self: *Transport, buf: []u8) !usize {
         self.log.debug("ssh2.Transport readStandard requested", .{});
 
@@ -2373,7 +2440,7 @@ pub const Transport = struct {
         self.session_lock.unlock(self.io);
 
         if (n == ssh2.LIBSSH2_ERROR_EAGAIN) {
-            try self.waiter.wait(self.socket.?);
+            try self.waiter.waitTimeout(self.socket.?, try self.sendKeepalive());
 
             return 0;
         } else if (n < 0) {
@@ -2439,7 +2506,7 @@ pub const Transport = struct {
                                 continue;
                             }
 
-                            try self.waiter.wait(self.socket.?);
+                            try self.waiter.waitTimeout(self.socket.?, try self.sendKeepalive());
 
                             return 0;
                         },
