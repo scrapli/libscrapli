@@ -216,6 +216,24 @@ test "driver open-cancellation" {
     );
 }
 
+test "driver send-file-unsupported-transport" {
+    // scp needs an ssh2 connection of its own, other transports must refuse cleanly w/out
+    // touching the session (never opened here)
+    const d = try makeReplayTestDriver("unused");
+    defer d.deinit();
+
+    try std.testing.expectError(
+        errors.ScrapliError.Operation,
+        d.sendFile(
+            std.testing.allocator,
+            .{
+                .destination = "flash:scrapli-scp-test.txt",
+                .data = "hostname test\n",
+            },
+        ),
+    );
+}
+
 test "driver get-prompt" {
     const test_name = "driver-get-prompt";
 

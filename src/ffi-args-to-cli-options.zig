@@ -165,3 +165,48 @@ pub fn sendPromptedInputOptionsFromArgs(
 
     return options;
 }
+
+/// Return SendFileOptions from ffi provided arguments -- data is copied, the caller keeps its
+/// buffer.
+pub fn sendFileOptionsFromArgs(
+    allocator: std.mem.Allocator,
+    cancel: *bool,
+    destination: [*c]const u8,
+    data: []const u8,
+    file_mode: u32,
+) !operation.SendFileOptions {
+    const owned_destination = try allocator.dupe(u8, std.mem.span(destination));
+    errdefer allocator.free(owned_destination);
+
+    return operation.SendFileOptions{
+        .cancel = cancel,
+        .destination = owned_destination,
+        .data = try allocator.dupe(u8, data),
+        .mode = file_mode,
+    };
+}
+
+fn sendFileOptionsFromArgsForAllocFailures(allocator: std.mem.Allocator) !void {
+    var cancel = false;
+
+    const options = try sendFileOptionsFromArgs(
+        allocator,
+        &cancel,
+        "flash:candidate.cfg",
+        "hostname x\n\tdescription what?\n",
+        0o600,
+    );
+    defer ffi_operations.freeOwnedStrings(allocator, options);
+
+    try std.testing.expectEqualStrings("flash:candidate.cfg", options.destination);
+    try std.testing.expectEqualStrings("hostname x\n\tdescription what?\n", options.data);
+    try std.testing.expectEqual(0o600, options.mode);
+}
+
+test "sendFileOptionsFromArgs" {
+    try std.testing.checkAllAllocationFailures(
+        std.testing.allocator,
+        sendFileOptionsFromArgsForAllocFailures,
+        .{},
+    );
+}

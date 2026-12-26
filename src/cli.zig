@@ -661,6 +661,55 @@ pub const Driver = struct {
         return res;
     }
 
+    /// Send a file (the given bytes) to destination on the device via scp. Runs on its own,
+    /// short lived ssh connection (same host, port, auth and transport options) since some
+    /// platforms (ios-xe) refuse a second channel on the shell's connection; the shell session is
+    /// left as is. Only supported with the ssh2 transport.
+    pub fn sendFile(
+        self: *Driver,
+        allocator: std.mem.Allocator,
+        options: operation.SendFileOptions,
+    ) !*result.Result {
+        self.log.info("cli.Driver sendFile requested", .{});
+        self.log.debug(
+            "cli.Driver sendFile: destination '{s}', {d} bytes",
+            .{ options.destination, options.data.len },
+        );
+
+        var res = try self.newResult(
+            allocator,
+            operation.Kind.send_file,
+        );
+        errdefer res.deinit();
+
+        try self.session.transport.sendFile(
+            std.Io.Timestamp.now(self.io, .awake),
+            options.cancel,
+            self.session.options.operation_timeout_ns,
+            self.host,
+            self.port,
+            self.session.auth_options,
+            options.destination,
+            options.data,
+            options.mode,
+        );
+
+        const raw = try allocator.alloc(u8, 0);
+        errdefer allocator.free(raw);
+
+        const processed = try allocator.alloc(u8, 0);
+        errdefer allocator.free(processed);
+
+        try res.record(
+            .{
+                .input = options.destination,
+                .rets = .{ raw, processed },
+            },
+        );
+
+        return res;
+    }
+
     /// Send multiple inputs to the device.
     pub fn sendInputs(
         self: *Driver,

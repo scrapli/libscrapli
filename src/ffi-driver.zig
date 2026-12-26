@@ -340,6 +340,7 @@ pub const FfiDriver = struct {
                         .send_inputs => "sendInputs",
                         .send_prompted_input => "sendPromptedInput",
                         .read_any => "readAny",
+                        .send_file => "sendFile",
                         .execute_on_open_callback => "executePlatformOnOpenCallback",
                     };
 

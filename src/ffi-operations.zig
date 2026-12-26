@@ -51,6 +51,7 @@ pub const OperationOptions = struct {
             send_inputs: operation.SendInputsOptions,
             send_prompted_input: operation.SendPromptedInputOptions,
             read_any: operation.ReadAnyOptions,
+            send_file: operation.SendFileOptions,
             execute_on_open_callback: operation.OpenOptions,
         },
         netconf: union(enum) {

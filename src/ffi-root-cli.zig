@@ -671,6 +671,58 @@ export fn ls_cli_read_any(
     return @backingInt(ffi_common.FfiResult.success);
 }
 
+export fn ls_cli_send_file(
+    d_ptr: *ffi_common.LsDriver,
+    operation_id: *u32,
+    cancel: *bool,
+    destination: [*c]const u8,
+    data: [*c]const u8,
+    data_len: usize,
+    file_mode: u32,
+) callconv(.c) u8 {
+    if (destination == null or (data == null and data_len > 0)) {
+        return @backingInt(ffi_common.FfiResult.invalid_argument);
+    }
+
+    const d: *ffi_driver.FfiDriver = @ptrCast(@alignCast(d_ptr));
+
+    const options = ffi_args_to_options.sendFileOptionsFromArgs(
+        d.allocator,
+        cancel,
+        destination,
+        if (data_len > 0) data[0..data_len] else "",
+        file_mode,
+    ) catch |err| {
+        return ffi_common.toFfiResult(err);
+    };
+
+    const _operation_id = d.queueOperation(
+        ffi_operations.OperationOptions{
+            .id = 0,
+            .operation = .{
+                .cli = .{
+                    .send_file = options,
+                },
+            },
+        },
+    ) catch |err| {
+        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
+        errors.wrapCriticalError(
+            errors.ScrapliError.Operation,
+            @src(),
+            d.getLogger(),
+            "ffi: error during queue sendFile {any}",
+            .{err},
+        ) catch {};
+
+        return ffi_common.toFfiResult(err);
+    };
+
+    operation_id.* = _operation_id;
+
+    return @backingInt(ffi_common.FfiResult.success);
+}
+
 export fn ls_cli_execute_on_open_callback(
     d_ptr: *ffi_common.LsDriver,
     operation_id: *u32,
@@ -813,6 +865,21 @@ test "ffi: ls_cli_send_input null arguments" {
             false,
             false,
         ),
+    );
+}
+
+test "ffi: ls_cli_send_file null arguments" {
+    var op_id: u32 = 0;
+    var cancel: bool = false;
+
+    try std.testing.expectEqual(
+        @backingInt(ffi_common.FfiResult.invalid_argument),
+        ls_cli_send_file(@ptrFromInt(0xDEADBEEF), &op_id, &cancel, null, "data", 4, 0o644),
+    );
+
+    try std.testing.expectEqual(
+        @backingInt(ffi_common.FfiResult.invalid_argument),
+        ls_cli_send_file(@ptrFromInt(0xDEADBEEF), &op_id, &cancel, "flash:x", null, 4, 0o644),
     );
 }
 
