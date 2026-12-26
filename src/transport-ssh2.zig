@@ -123,13 +123,13 @@ fn libssh2DisconnectSession(
                 break;
             }
 
-            // zlint-disable suppressed-errors - only for backoff, not ideal but ok...
+            // only for backoff, not ideal but ok...
             io.sleep(
                 .{
                     .nanoseconds = default_eagain_delay_ns,
                 },
                 .awake,
-            ) catch {};
+            ) catch {}; // zlint-disable-line suppressed-errors
 
             continue;
         } else {
@@ -162,13 +162,13 @@ fn libssh2FreeSession(
                 break;
             }
 
-            // zlint-disable suppressed-errors - only for backoff, not ideal but ok...
+            // only for backoff, not ideal but ok...
             io.sleep(
                 .{
                     .nanoseconds = default_eagain_delay_ns,
                 },
                 .awake,
-            ) catch {};
+            ) catch {}; // zlint-disable-line suppressed-errors
 
             continue;
         } else {
@@ -201,13 +201,13 @@ fn libssh2CloseChannel(
                 break;
             }
 
-            // zlint-disable suppressed-errors - only for backoff, not ideal but ok...
+            // only for backoff, not ideal but ok...
             io.sleep(
                 .{
                     .nanoseconds = default_eagain_delay_ns,
                 },
                 .awake,
-            ) catch {};
+            ) catch {}; // zlint-disable-line suppressed-errors
 
             continue;
         } else {
@@ -240,13 +240,13 @@ fn libssh2FreeChannel(
                 break;
             }
 
-            // zlint-disable suppressed-errors - only for backoff, not ideal but ok...
+            // only for backoff, not ideal but ok...
             io.sleep(
                 .{
                     .nanoseconds = default_eagain_delay_ns,
                 },
                 .awake,
-            ) catch {};
+            ) catch {}; // zlint-disable-line suppressed-errors
 
             continue;
         } else {
@@ -273,9 +273,13 @@ const ProxyWrapper = struct {
     pump_thread: ?std.Thread = null,
     // bytes already taken from one side but not yet accepted by the other; kept so that a
     // would-block on the destination never drops data
+    // SAFETY: only [to_channel_start..to_channel_end] is ever read, and that range is always
+    // written (by the read that sets to_channel_end) before it is read
     to_channel_buf: [4096]u8 = undefined,
     to_channel_start: usize = 0,
     to_channel_end: usize = 0,
+    // SAFETY: only [to_pipe_start..to_pipe_end] is ever read, and that range is always written
+    // (by the channel read that sets to_pipe_end) before it is read
     to_pipe_buf: [4096]u8 = undefined,
     to_pipe_start: usize = 0,
     to_pipe_end: usize = 0,
@@ -1160,14 +1164,14 @@ pub const Transport = struct {
         self.log.debug("ssh2.Transport authenticate requested", .{});
 
         if (auth_options.private_key_content != null) {
-            // zlint-disable suppressed-errors -- because we try w/ other methods after this
+            // because we try w/ other methods after this
             self.handlePrivateKeyContentAuth(
                 cancel,
                 start_time,
                 operation_timeout_ns,
                 session,
                 auth_options,
-            ) catch {};
+            ) catch {}; // zlint-disable-line suppressed-errors
 
             if (try self.isAuthenticated(
                 cancel,
@@ -1178,14 +1182,14 @@ pub const Transport = struct {
                 return;
             }
         } else if (auth_options.private_key_path != null) {
-            // zlint-disable suppressed-errors -- because we try w/ other methods after this
+            // because we try w/ other methods after this
             self.handlePrivateKeyAuth(
                 cancel,
                 start_time,
                 operation_timeout_ns,
                 session,
                 auth_options,
-            ) catch {};
+            ) catch {}; // zlint-disable-line suppressed-errors
 
             if (try self.isAuthenticated(
                 cancel,
@@ -1198,14 +1202,14 @@ pub const Transport = struct {
         }
 
         if (auth_options.username != null and auth_options.password != null) {
-            // zlint-disable suppressed-errors -- because we try w/ other methods after this
+            // because we try w/ other methods after this
             self.handlePasswordAuth(
                 cancel,
                 start_time,
                 operation_timeout_ns,
                 session,
                 auth_options,
-            ) catch {
+            ) catch { // zlint-disable-line suppressed-errors
                 // in the future we could/should check auth list before doing this
             };
 
@@ -2135,13 +2139,7 @@ pub const Transport = struct {
     pub fn close(self: *Transport) void {
         self.log.info("ssh2.Transport close requested", .{});
 
-        // zlint-disable suppressed-errors -- standard lock should "never" fail
-        self.session_lock.lock(self.io) catch {
-            // going to just ignore it and let it rip since we are tearing this thing
-            // down anyway and this seems like it should generally not error out...?
-            // the only real possible error i think is if the io object is cancelling
-            // tasks but for now for libscrapli that shouldnt be the case i think/hope
-        };
+        self.session_lock.lockUncancelable(self.io);
         defer self.session_lock.unlock(self.io);
 
         if (self.proxy_channel) |chan| {

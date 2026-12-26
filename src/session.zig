@@ -2,16 +2,16 @@ const std = @import("std");
 
 const ascii = @import("ascii.zig");
 const auth = @import("auth.zig");
-const bytes = @import("bytes.zig");
 const bytes_check = @import("bytes-check.zig");
+const bytes = @import("bytes.zig");
 const cancellation = @import("cancellation.zig");
+const operation = @import("cli-operation.zig");
 const errors = @import("errors.zig");
 const logging = @import("logging.zig");
-const operation = @import("cli-operation.zig");
 const queue = @import("queue.zig");
 const re = @import("re.zig");
-const transport = @import("transport.zig");
 const transport_test = @import("transport-test.zig");
+const transport = @import("transport.zig");
 
 const default_return_char: []const u8 = "\n";
 
@@ -92,8 +92,7 @@ const Recorder = struct {
                     // and especially for tests!); otherwise we'll leave it to the user. we'll
                     // do this best effort to not have dangling file handles and to not cause chaos
                     // for scrapli generally just based on the recorder having a bad time
-                    // zlint-disable suppressed-errors
-                    self.recorder.?.interface.flush() catch {};
+                    self.recorder.?.interface.flush() catch {}; // zlint-disable-line suppressed-errors
                     self.recorder.?.file.close(io);
                     self.recorder = null;
 
@@ -655,8 +654,8 @@ pub const Session = struct {
             // exit; users should always be defering/calling deinit anyway but... this feels like
             // a nice extra layer of sanity
             self.read_stop.store(ReadThreadState.stop, std.lang.AtomicOrder.unordered);
-            // zlint-disable suppressed-errors -- best effort
-            self.transport.prepareClose() catch {};
+            // best effort
+            self.transport.prepareClose() catch {}; // zlint-disable-line suppressed-errors
         }
 
         while (true) {

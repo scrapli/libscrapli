@@ -1,5 +1,7 @@
 const std = @import("std");
 
+const Translator = @import("translate_c").Translator;
+
 pub const CodeUnitWidth = enum {
     @"8",
     @"16",
@@ -17,7 +19,7 @@ pub fn build(b: *std.Build) !void {
         b.allocator,
         b.graph.io,
         .{
-            .cwd = .{ .path = b.fmt("{f}", .{b.root}) },
+            .cwd = .{ .path = b.fmt("{f}", .{b.package.root}) },
             .argv = &[_][]const u8{"./generate.sh"},
         },
     );
@@ -70,16 +72,21 @@ pub fn build(b: *std.Build) !void {
         },
     );
 
-    const pcre2_translate_c = b.addTranslateC(
+    const translate_c = b.dependency("translate_c", .{});
+
+    const trans: Translator = .init(
+        b,
+        translate_c,
         .{
-            .root_source_file = pcre2_header,
+            .c_source_file = pcre2_header,
             .target = target,
             .optimize = optimize,
         },
     );
-    pcre2_translate_c.defineCMacro("PCRE2_CODE_UNIT_WIDTH", @tagName(codeUnitWidth));
-    pcre2_translate_c.defineCMacro("PCRE2_STATIC", "");
-    _ = pcre2_translate_c.addModule("pcre2");
+
+    trans.defineCMacro("PCRE2_CODE_UNIT_WIDTH", @tagName(codeUnitWidth));
+    trans.defineCMacro("PCRE2_STATIC", "");
+    _ = trans.addModule(b, "pcre2");
 
     // pcre2-8/16/32.so
     const lib_mod = b.createModule(
@@ -98,12 +105,14 @@ pub fn build(b: *std.Build) !void {
     if (linkage == .static) {
         lib_mod.addCMacro("PCRE2_STATIC", "");
     }
-    lib_mod.addCSourceFile(.{
-        .file = b.addWriteFiles().addCopyFile(
-            b.path("pcre2/src/pcre2_chartables.c.dist"),
-            "pcre2_chartables.c",
-        ),
-    });
+    lib_mod.addCSourceFile(
+        .{
+            .file = b.addWriteFiles().addCopyFile(
+                b.path("pcre2/src/pcre2_chartables.c.dist"),
+                "pcre2_chartables.c",
+            ),
+        },
+    );
     lib_mod.addCSourceFiles(
         .{
             .flags = &.{
@@ -150,6 +159,7 @@ pub fn build(b: *std.Build) !void {
             .root_module = lib_mod,
         },
     );
+
     lib.installHeader(pcre2_header, "pcre2.h");
 
     b.installArtifact(lib);

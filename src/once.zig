@@ -16,6 +16,8 @@ pub fn Once(comptime f: anytype) type {
         };
 
         state: std.atomic.Value(State) = .init(.uninitialized),
+        // SAFETY: result is only read once state is .initialized, which is only stored (with
+        // release ordering) after result has been written
         result: Result = undefined,
 
         pub fn call(self: *Self) Result {

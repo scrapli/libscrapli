@@ -1,15 +1,15 @@
 // zlinter-disable no_panic - ignoring as we do panic on things that *really* should not happen
 const std = @import("std");
 
+const platform = @import("cli-platform.zig");
+const result = @import("cli-result.zig");
 const cli = @import("cli.zig");
 const errors = @import("errors.zig");
 const ffi_operations = @import("ffi-operations.zig");
 const logging = @import("logging.zig");
-const netconf = @import("netconf.zig");
-const platform = @import("cli-platform.zig");
-const queue = @import("queue.zig");
-const result = @import("cli-result.zig");
 const result_netconf = @import("netconf-result.zig");
+const netconf = @import("netconf.zig");
+const queue = @import("queue.zig");
 
 /// The static sleep duration for waiting for the ffi driver operation thread to be running.
 pub const operation_thread_ready_sleep: u64 = 2_500;
@@ -92,10 +92,7 @@ pub const FfiDriver = struct {
                 .cli = real_driver,
             },
             .operation_queue = queue.LinearFifo(ffi_operations.OperationOptions).init(allocator),
-            .operation_results = std.AutoHashMap(
-                u32,
-                ffi_operations.OperationResult,
-            ).init(allocator),
+            .operation_results = .empty,
             .poll_fds = poll_fds,
         };
 
@@ -137,10 +134,7 @@ pub const FfiDriver = struct {
                 .netconf = real_driver,
             },
             .operation_queue = queue.LinearFifo(ffi_operations.OperationOptions).init(allocator),
-            .operation_results = std.AutoHashMap(
-                u32,
-                ffi_operations.OperationResult,
-            ).init(allocator),
+            .operation_results = .empty,
             .poll_fds = poll_fds,
         };
 
@@ -151,8 +145,7 @@ pub const FfiDriver = struct {
     pub fn deinit(self: *FfiDriver) void {
         // signal to the operation thread to iterate, it should then catch the stored stop condition
         // do this while holding the lock so there is no chance it can be missed
-        // zlinter-disable-next-line no_swallow_error - standard lock should "never" fail
-        self.operation_lock.lock(self.io) catch {};
+        self.operation_lock.lockUncancelable(self.io);
         self.operation_stop.store(true, std.lang.AtomicOrder.release);
         self.operation_condition.signal(self.io);
         self.operation_lock.unlock(self.io);
@@ -172,7 +165,7 @@ pub const FfiDriver = struct {
         }
 
         self.operation_queue.deinit();
-        self.operation_results.deinit();
+        self.operation_results.deinit(self.allocator);
 
         switch (self.real_driver) {
             .cli => |d| {
@@ -371,6 +364,7 @@ pub const FfiDriver = struct {
                     },
                     else => {
                         self.operation_results.put(
+                            self.allocator,
                             op.id,
                             ffi_operations.OperationResult{
                                 .done = true,
@@ -390,6 +384,7 @@ pub const FfiDriver = struct {
                 }
             } else {
                 self.operation_results.put(
+                    self.allocator,
                     op.id,
                     ffi_operations.OperationResult{
                         .done = true,
@@ -514,6 +509,7 @@ pub const FfiDriver = struct {
                     },
                     else => {
                         self.operation_results.put(
+                            self.allocator,
                             op.id,
                             ffi_operations.OperationResult{
                                 .done = true,
@@ -533,6 +529,7 @@ pub const FfiDriver = struct {
                 }
             } else {
                 self.operation_results.put(
+                    self.allocator,
                     op.id,
                     ffi_operations.OperationResult{
                         .done = true,
@@ -582,6 +579,7 @@ pub const FfiDriver = struct {
         };
 
         try self.operation_results.put(
+            self.allocator,
             operation_id,
             ffi_operations.OperationResult{
                 .done = false,
@@ -977,7 +975,10 @@ fn ffiDriverInitPollFdExhaustionForTests(
     try std.testing.expectEqual(fd_before_driver_init, try lowestFreeFdForTests());
 
     const original_limits = try std.posix.getrlimit(.NOFILE);
-    defer std.posix.setrlimit(.NOFILE, original_limits) catch {};
+    // failing to restore the limit would break every later test in the run, so fail loudly
+    defer std.posix.setrlimit(.NOFILE, original_limits) catch |err| {
+        std.debug.panic("failed restoring NOFILE rlimit: {any}", .{err});
+    };
 
     // the real driver gets fds [fd_before_driver_init, fd_after_driver_init), the very next fd
     // (the first half of the poll fds pipe) is >= the soft limit -> EMFILE

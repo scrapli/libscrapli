@@ -681,8 +681,9 @@ pub fn closeDriver(
     driver: *Driver,
     allocator: std.mem.Allocator,
 ) void {
-    // zlinter-disable-next-line no_swallow_error
-    const r = driver.close(allocator, .{}) catch unreachable;
+    const r = driver.close(allocator, .{}) catch |err| {
+        std.debug.panic("failed closing driver: {any}", .{err});
+    };
 
     r.deinit();
 }

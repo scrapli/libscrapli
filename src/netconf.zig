@@ -257,18 +257,8 @@ pub const Driver = struct {
                 .host = host,
                 .options = o,
                 .session = owned_session,
-                .messages = std.HashMap(
-                    u64,
-                    [2][]const u8,
-                    std.hash_map.AutoContext(u64),
-                    std.hash_map.default_max_load_percentage,
-                ).init(allocator),
-                .subscriptions = std.HashMap(
-                    u64,
-                    std.ArrayList([]const u8),
-                    std.hash_map.AutoContext(u64),
-                    std.hash_map.default_max_load_percentage,
-                ).init(allocator),
+                .messages = .empty,
+                .subscriptions = .empty,
                 .parsed_scratch = .init(),
             };
 
@@ -308,7 +298,7 @@ pub const Driver = struct {
             self.allocator.free(m[1]);
         }
 
-        self.messages.deinit();
+        self.messages.deinit(self.allocator);
 
         // annnnd notifications
         for (self.notifications.items) |notif| {
@@ -327,7 +317,7 @@ pub const Driver = struct {
             sl.deinit(self.allocator);
         }
 
-        self.subscriptions.deinit();
+        self.subscriptions.deinit(self.allocator);
 
         self.options.deinit(self.allocator);
 
@@ -1167,7 +1157,7 @@ pub const Driver = struct {
             try self.subscriptions_lock.lock(self.io);
             defer self.subscriptions_lock.unlock(self.io);
 
-            const ret = try self.subscriptions.getOrPut(id_info.found_id);
+            const ret = try self.subscriptions.getOrPut(self.allocator, id_info.found_id);
             if (!ret.found_existing) {
                 ret.value_ptr.* = .empty;
             }
@@ -1202,7 +1192,11 @@ pub const Driver = struct {
                 defer self.messages_lock.unlock(self.io);
 
                 // message id will be unique, clobber away
-                try self.messages.put(id_info.found_id, [2][]const u8{ raw_buf, processed_buf });
+                try self.messages.put(
+                    self.allocator,
+                    id_info.found_id,
+                    [2][]const u8{ raw_buf, processed_buf },
+                );
             }
 
             self.message_ready_lock.lock(self.io) catch {
@@ -3083,7 +3077,7 @@ pub const Driver = struct {
                         .clock = .awake,
                     },
                 },
-            ) catch {
+            ) catch { // zlint-disable-line suppressed-errors
                 // nothing to do, this is just the poll timeout, the next loop
                 // iteration will process if we were cancelled or timedout or are
                 // just keepin on keepin on.
@@ -3493,7 +3487,7 @@ const WaitForMessageCanceller = struct {
     cancel: *bool,
 
     fn run(self: WaitForMessageCanceller) void {
-        std.Io.sleep(self.io, .fromNanoseconds(20_000_000), .awake) catch {};
+        std.Io.sleep(self.io, .fromNanoseconds(20_000_000), .awake) catch {}; // zlint-disable-line suppressed-errors
 
         @atomicStore(bool, self.cancel, true, std.lang.AtomicOrder.release);
     }

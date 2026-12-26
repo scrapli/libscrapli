@@ -1,5 +1,7 @@
 const std = @import("std");
 
+const Translator = @import("translate_c").Translator;
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -31,35 +33,39 @@ pub fn build(b: *std.Build) void {
         },
     );
 
-    const ssh2_translate_c = b.addTranslateC(
+    const translate_c = b.dependency("translate_c", .{});
+
+    const trans: Translator = .init(
+        b,
+        translate_c,
         .{
-            .root_source_file = b.path("include/libssh2.h"),
+            .c_source_file = b.path("include/libssh2.h"),
             .target = target,
             .optimize = optimize,
         },
     );
 
-    ssh2_translate_c.addIncludePath(b.path("include"));
+    trans.addIncludePath(b.path("include"));
 
-    ssh2_translate_c.defineCMacro("LIBSSH2_OPENSSL", "");
-    ssh2_translate_c.defineCMacro("HAVE_UNISTD_H", "");
-    ssh2_translate_c.defineCMacro("HAVE_INTTYPES_H", "");
-    ssh2_translate_c.defineCMacro("HAVE_STDLIB_H", "");
-    ssh2_translate_c.defineCMacro("HAVE_SYS_SELECT_H", "");
-    ssh2_translate_c.defineCMacro("HAVE_SYS_UIO_H", "");
-    ssh2_translate_c.defineCMacro("HAVE_SYS_SOCKET_H", "");
-    ssh2_translate_c.defineCMacro("HAVE_SYS_IOCTL_H", "");
-    ssh2_translate_c.defineCMacro("HAVE_SYS_TIME_H", "");
-    ssh2_translate_c.defineCMacro("HAVE_SYS_UN_H", "");
-    ssh2_translate_c.defineCMacro("HAVE_LONGLONG", "");
-    ssh2_translate_c.defineCMacro("HAVE_GETTIMEOFDAY", "");
-    ssh2_translate_c.defineCMacro("HAVE_INET_ADDR", "");
-    ssh2_translate_c.defineCMacro("HAVE_POLL", "");
-    ssh2_translate_c.defineCMacro("HAVE_SELECT", "");
-    ssh2_translate_c.defineCMacro("HAVE_SOCKET", "");
-    ssh2_translate_c.defineCMacro("HAVE_STRTOLL", "");
-    ssh2_translate_c.defineCMacro("HAVE_SNPRINTF", "");
-    ssh2_translate_c.defineCMacro("HAVE_O_NONBLOCK", "");
+    trans.defineCMacro("LIBSSH2_OPENSSL", "");
+    trans.defineCMacro("HAVE_UNISTD_H", "");
+    trans.defineCMacro("HAVE_INTTYPES_H", "");
+    trans.defineCMacro("HAVE_STDLIB_H", "");
+    trans.defineCMacro("HAVE_SYS_SELECT_H", "");
+    trans.defineCMacro("HAVE_SYS_UIO_H", "");
+    trans.defineCMacro("HAVE_SYS_SOCKET_H", "");
+    trans.defineCMacro("HAVE_SYS_IOCTL_H", "");
+    trans.defineCMacro("HAVE_SYS_TIME_H", "");
+    trans.defineCMacro("HAVE_SYS_UN_H", "");
+    trans.defineCMacro("HAVE_LONGLONG", "");
+    trans.defineCMacro("HAVE_GETTIMEOFDAY", "");
+    trans.defineCMacro("HAVE_INET_ADDR", "");
+    trans.defineCMacro("HAVE_POLL", "");
+    trans.defineCMacro("HAVE_SELECT", "");
+    trans.defineCMacro("HAVE_SOCKET", "");
+    trans.defineCMacro("HAVE_STRTOLL", "");
+    trans.defineCMacro("HAVE_SNPRINTF", "");
+    trans.defineCMacro("HAVE_O_NONBLOCK", "");
 
     const lib_mod = b.createModule(
         .{
@@ -146,7 +152,7 @@ pub fn build(b: *std.Build) void {
     lib_mod.addCMacro("HAVE_SNPRINTF", "");
     lib_mod.addCMacro("HAVE_O_NONBLOCK", "");
 
-    _ = ssh2_translate_c.addModule("ssh2");
+    _ = trans.addModule(b, "ssh2");
 
     const lib = b.addLibrary(
         .{

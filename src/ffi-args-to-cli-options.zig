@@ -1,9 +1,9 @@
 const std = @import("std");
 
-const errors = @import("errors.zig");
-const ffi_operations = @import("ffi-operations.zig");
 const mode = @import("cli-mode.zig");
 const operation = @import("cli-operation.zig");
+const errors = @import("errors.zig");
+const ffi_operations = @import("ffi-operations.zig");
 
 /// Return SendInputOptions from ffi provided arguments.
 pub fn sendInputOptionsFromArgs(

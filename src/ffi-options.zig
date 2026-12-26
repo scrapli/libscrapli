@@ -4,12 +4,11 @@ const auth = @import("auth.zig");
 const cli = @import("cli.zig");
 const ffi_common = @import("ffi-common.zig");
 const logging = @import("logging.zig");
-const netconf = @import("netconf.zig");
 const netconf_operation = @import("netconf-operation.zig");
+const netconf = @import("netconf.zig");
 const session = @import("session.zig");
 const transport = @import("transport.zig");
 
-// zlinter-disable no_undefined
 /// An options struct that can have fields set from a calling language (i.e. py/go).
 /// note: many fields are optional pointers because we cant just have ?u64 on extern struct
 /// for example. so for most things zero values are acutally valid options so this way we
@@ -30,14 +29,14 @@ pub const FFIOptions = extern struct {
     transport_kind: u8 = 1,
 
     cli: extern struct {
-        definition_str: [*c]const u8 = undefined,
+        definition_str: [*c]const u8 = null,
         definition_str_len: usize = 0,
     },
 
     netconf: extern struct {
-        error_tag: [*c]const u8 = undefined,
+        error_tag: [*c]const u8 = null,
         error_tag_len: usize = 0,
-        preferred_version: [*c]const u8 = undefined,
+        preferred_version: [*c]const u8 = null,
         preferred_version_len: usize = 0,
         message_poll_interval: ?*u64 = null,
         capabilitiesCallback: ?*const fn (
@@ -50,11 +49,11 @@ pub const FFIOptions = extern struct {
         read_size: ?*u64 = null,
         read_min_delay_ns: ?*u64 = null,
         read_max_delay_ns: ?*u64 = null,
-        return_char: [*c]const u8 = undefined,
+        return_char: [*c]const u8 = null,
         return_char_len: usize = 0,
         operation_timeout_ns: ?*u64 = null,
         operation_max_search_depth: ?*u64 = null,
-        record_destination: [*c]const u8 = undefined,
+        record_destination: [*c]const u8 = null,
         record_destination_len: usize = 0,
         recordCallback: ?*const fn (
             user_data: usize,
@@ -69,77 +68,76 @@ pub const FFIOptions = extern struct {
     },
 
     auth: extern struct {
-        username: [*c]const u8 = undefined,
+        username: [*c]const u8 = null,
         username_len: usize = 0,
-        password: [*c]const u8 = undefined,
+        password: [*c]const u8 = null,
         password_len: usize = 0,
-        private_key_path: [*c]const u8 = undefined,
+        private_key_path: [*c]const u8 = null,
         private_key_path_len: usize = 0,
-        private_key_passphrase: [*c]const u8 = undefined,
+        private_key_passphrase: [*c]const u8 = null,
         private_key_passphrase_len: usize = 0,
-        private_key_content: [*c]const u8 = undefined,
+        private_key_content: [*c]const u8 = null,
         private_key_content_len: usize = 0,
-        certificate_path: [*c]const u8 = undefined,
+        certificate_path: [*c]const u8 = null,
         certificate_path_len: usize = 0,
-        certificate_content: [*c]const u8 = undefined,
+        certificate_content: [*c]const u8 = null,
         certificate_content_len: usize = 0,
         lookups: extern struct {
-            keys: [*c][*c]const u8 = undefined,
-            key_lens: [*c]u16 = undefined,
-            vals: [*c][*c]const u8 = undefined,
-            val_lens: [*c]u16 = undefined,
+            keys: [*c][*c]const u8 = null,
+            key_lens: [*c]u16 = null,
+            vals: [*c][*c]const u8 = null,
+            val_lens: [*c]u16 = null,
             count: usize = 0,
         },
         force_in_session_auth: ?*bool = null,
         bypass_in_session_auth: ?*bool = null,
-        username_pattern: [*c]const u8 = undefined,
+        username_pattern: [*c]const u8 = null,
         username_pattern_len: usize = 0,
-        password_pattern: [*c]const u8 = undefined,
+        password_pattern: [*c]const u8 = null,
         password_pattern_len: usize = 0,
-        private_key_passphrase_pattern: [*c]const u8 = undefined,
+        private_key_passphrase_pattern: [*c]const u8 = null,
         private_key_passphrase_pattern_len: usize = 0,
     },
 
     transport: extern struct {
         bin: extern struct {
-            bin: [*c]const u8 = undefined,
+            bin: [*c]const u8 = null,
             bin_len: usize = 0,
-            extra_open_args: [*c]const u8 = undefined,
+            extra_open_args: [*c]const u8 = null,
             extra_open_args_len: usize = 0,
-            override_open_args: [*c]const u8 = undefined,
+            override_open_args: [*c]const u8 = null,
             override_open_args_len: usize = 0,
-            ssh_config_path: [*c]const u8 = undefined,
+            ssh_config_path: [*c]const u8 = null,
             ssh_config_path_len: usize = 0,
-            known_hosts_path: [*c]const u8 = undefined,
+            known_hosts_path: [*c]const u8 = null,
             known_hosts_path_len: usize = 0,
             enable_strict_key: ?*bool = null,
             term_height: ?*u16 = null,
             term_width: ?*u16 = null,
         },
         ssh2: extern struct {
-            known_hosts_path: [*c]const u8 = undefined,
+            known_hosts_path: [*c]const u8 = null,
             known_hosts_path_len: usize = 0,
             libssh2trace: ?*bool = null,
             keepalive_interval_s: ?*u32 = null,
-            proxy_jump_host: [*c]const u8 = undefined,
+            proxy_jump_host: [*c]const u8 = null,
             proxy_jump_host_len: usize = 0,
             proxy_jump_port: ?*u16 = null,
-            proxy_jump_username: [*c]const u8 = undefined,
+            proxy_jump_username: [*c]const u8 = null,
             proxy_jump_username_len: usize = 0,
-            proxy_jump_password: [*c]const u8 = undefined,
+            proxy_jump_password: [*c]const u8 = null,
             proxy_jump_password_len: usize = 0,
-            proxy_jump_private_key_path: [*c]const u8 = undefined,
+            proxy_jump_private_key_path: [*c]const u8 = null,
             proxy_jump_private_key_path_len: usize = 0,
-            proxy_jump_private_key_passphrase: [*c]const u8 = undefined,
+            proxy_jump_private_key_passphrase: [*c]const u8 = null,
             proxy_jump_private_key_passphrase_len: usize = 0,
             proxy_jump_libssh2trace: ?*bool = null,
         },
         test_: extern struct {
-            f: [*c]const u8 = undefined,
+            f: [*c]const u8 = null,
             f_len: usize = 0,
         },
     },
-    // zlinter-enable no_undefined
 
     fn authOptionsInputs(self: *FFIOptions) auth.Options {
         var o = auth.Options{};
@@ -398,7 +396,7 @@ pub const FFIOptions = extern struct {
         return cli.Options{
             .logger = l,
             .definition = .{
-                .string = self.cli.definition_str[0..self.cli.definition_str_len],
+                .string = cStr(self.cli.definition_str, self.cli.definition_str_len),
             },
             .port = if (self.port) |v| v.* else null,
             .auth = self.authOptionsInputs(),

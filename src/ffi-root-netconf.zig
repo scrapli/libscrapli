@@ -1,4 +1,3 @@
-// zlint-disable suppressed-errors
 const std = @import("std");
 
 const ascii = @import("ascii.zig");
@@ -8,8 +7,8 @@ const ffi_args_to_options = @import("ffi-args-to-netconf-options.zig");
 const ffi_common = @import("ffi-common.zig");
 const ffi_driver = @import("ffi-driver.zig");
 const ffi_operations = @import("ffi-operations.zig");
-const netconf = @import("netconf.zig");
 const result = @import("netconf-result.zig");
+const netconf = @import("netconf.zig");
 
 /// For forcing inclusion in the ffi-root.zig entrypoint we use for the ffi layer
 pub const noop = true;
@@ -20,14 +19,13 @@ fn getRealNetconfDriver(d: *ffi_driver.FfiDriver) ?*netconf.Driver {
     switch (d.real_driver) {
         .netconf => |rd| return rd,
         .cli => {
-            // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-            errors.wrapCriticalError(
+            errors.logCriticalError(
                 errors.ScrapliError.Operation,
                 @src(),
                 d.getLogger(),
                 "ffi: attempting to access non netconf driver as netconf",
                 .{},
-            ) catch {};
+            );
 
             return null;
         },
@@ -42,14 +40,13 @@ export fn ls_netconf_open(
     const d: *ffi_driver.FfiDriver = @ptrCast(@alignCast(d_ptr));
 
     d.open() catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during driver open {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -70,14 +67,13 @@ export fn ls_netconf_open(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue open {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -137,14 +133,13 @@ export fn ls_netconf_close(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue close {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -187,14 +182,13 @@ export fn ls_netconf_fetch_operation_sizes(
     const d: *ffi_driver.FfiDriver = @ptrCast(@alignCast(d_ptr));
 
     const ret = d.dequeueOperation(operation_id, false) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during poll operation {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -209,14 +203,13 @@ export fn ls_netconf_fetch_operation_sizes(
         const dret = switch (ret.result) {
             .netconf => |r| r.?,
             else => {
-                // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-                errors.wrapCriticalError(
+                errors.logCriticalError(
                     errors.ScrapliError.Operation,
                     @src(),
                     d.getLogger(),
                     "ffi: attempting to access non netconf result from netconf driver",
                     .{},
-                ) catch {};
+                );
 
                 return @backingInt(ffi_common.FfiResult.invalid_argument);
             },
@@ -263,14 +256,13 @@ export fn ls_netconf_fetch_operation(
         operation_id,
         true,
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during fetch operation {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -286,14 +278,13 @@ export fn ls_netconf_fetch_operation(
         const dret = switch (ret.result) {
             .netconf => |r| r.?,
             else => {
-                // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-                errors.wrapCriticalError(
+                errors.logCriticalError(
                     errors.ScrapliError.Operation,
                     @src(),
                     d.getLogger(),
                     "ffi: attempting to access non netconf result from netconf driver",
                     .{},
-                ) catch {};
+                );
 
                 return @backingInt(ffi_common.FfiResult.invalid_argument);
             },
@@ -578,14 +569,13 @@ export fn ls_netconf_raw_rpc(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue raw {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -638,14 +628,13 @@ export fn ls_netconf_get_config(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue getConfig {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -693,14 +682,13 @@ export fn ls_netconf_edit_config(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue editConfig {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -735,14 +723,13 @@ export fn ls_netconf_copy_config(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue copyConfig {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -775,14 +762,13 @@ export fn ls_netconf_delete_config(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue deleteConfig {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -815,14 +801,13 @@ export fn ls_netconf_lock(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue lock {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -855,14 +840,13 @@ export fn ls_netconf_unlock(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue unlock {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -913,14 +897,13 @@ export fn ls_netconf_get(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue unlock {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -949,14 +932,13 @@ export fn ls_netconf_close_session(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue unlock {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -987,14 +969,13 @@ export fn ls_netconf_kill_session(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue unlock {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -1023,14 +1004,13 @@ export fn ls_netconf_commit(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue commit {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -1059,14 +1039,13 @@ export fn ls_netconf_discard(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue discard {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -1106,14 +1085,13 @@ export fn ls_netconf_cancel_commit(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue cancelCommit {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -1144,14 +1122,13 @@ export fn ls_netconf_validate(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue validate {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -1197,14 +1174,13 @@ export fn ls_netconf_get_schema(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue getSchema {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -1266,14 +1242,13 @@ export fn ls_netconf_get_data(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue getData {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -1317,14 +1292,13 @@ export fn ls_netconf_edit_data(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue editData {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
@@ -1363,14 +1337,13 @@ export fn ls_netconf_action(
             },
         },
     ) catch |err| {
-        // zlinter-disable-next-line no_swallow_error - returning status code for ffi ops
-        errors.wrapCriticalError(
+        errors.logCriticalError(
             errors.ScrapliError.Operation,
             @src(),
             d.getLogger(),
             "ffi: error during queue action {any}",
             .{err},
-        ) catch {};
+        );
 
         return ffi_common.toFfiResult(err);
     };
